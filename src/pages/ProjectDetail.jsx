@@ -1,0 +1,417 @@
+import { useState } from 'react'
+import { AnimatePresence, motion } from 'framer-motion'
+import {
+  ArrowLeft,
+  ArrowRight,
+  CalendarDays,
+  CheckCircle2,
+  Clock,
+  FileText,
+  FolderClosed,
+  GitBranch,
+  ListChecks,
+  Plus,
+  Share2,
+  Sparkles,
+  Users,
+} from 'lucide-react'
+import { GithubIcon } from '../components/GithubIcon.jsx'
+import { useApp } from '../state/store'
+import { useRouter } from '../lib/router'
+import {
+  isOverdue,
+  openTasks,
+  projectProgress,
+  PROJECT_TONE,
+  STATUS_TONE,
+  taskStats,
+  tasksForProject,
+} from '../lib/derive'
+import { Badge, Button, DemoTag, EmptyState, Progress, Ring, SectionHeader } from '../components/ui'
+import { TaskDialog, TaskRow } from '../components/TaskParts'
+import { UpdateCard } from '../components/UpdateCard'
+import { AssistantChat } from '../components/AssistantChat'
+import { SharePanel } from '../components/SharePanel'
+import { GithubActivity } from './GithubActivity'
+
+const TABS = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'tasks', label: 'Tasks' },
+  { id: 'updates', label: 'Updates' },
+  { id: 'github', label: 'GitHub Activity' },
+  { id: 'assistant', label: 'AI Assistant' },
+  { id: 'sharing', label: 'Sharing' },
+]
+
+export function ProjectDetail({ projectId, tab = 'overview' }) {
+  const { projects, tasks, updates, sharing, updateTask } = useApp()
+  const { navigate } = useRouter()
+  const project = projects.find((item) => item.id === projectId)
+  const [taskOpen, setTaskOpen] = useState(false)
+  const [editing, setEditing] = useState(null)
+
+  if (!project) {
+    return (
+      <div className="page">
+        <EmptyState
+          icon={FolderClosed}
+          title="Project not found"
+          description="This demo project does not exist. It may have been created in another session."
+          action={<Button variant="secondary" onClick={() => navigate('/projects')}>Back to projects</Button>}
+        />
+      </div>
+    )
+  }
+
+  const projectTasks = tasksForProject(tasks, project.id)
+  const stats = taskStats(projectTasks)
+  const percent = projectProgress(tasks, project)
+  const projectUpdates = [...updates]
+    .filter((update) => update.projectId === project.id)
+    .sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt))
+  const overdue = projectTasks.filter((task) => isOverdue(task.due, task.status))
+  const activeTab = TABS.some((item) => item.id === tab) ? tab : 'overview'
+  const share = sharing[project.id]
+
+  const openTask = (task) => {
+    setEditing(task)
+    setTaskOpen(true)
+  }
+
+  return (
+    <div className="page page--project">
+      <button type="button" className="back-link" onClick={() => navigate('/projects')}>
+        <ArrowLeft size={15} aria-hidden="true" /> All projects
+      </button>
+
+      <header className="project-head">
+        <div className={`project-head__mark project-head__mark--${project.accent}`} aria-hidden="true">
+          {project.name.slice(0, 2).toUpperCase()}
+        </div>
+        <div className="project-head__text">
+          <div className="project-head__title-line">
+            <h1 className="page-title">{project.name}</h1>
+            <Badge tone={PROJECT_TONE[project.status]} dot>{project.status}</Badge>
+            {share?.enabled && !share.revoked ? <Badge tone="blue"><Users size={11} aria-hidden="true" /> Shared</Badge> : null}
+          </div>
+          <p className="page-head__desc">
+            {project.client} · Started {project.startDate} · Target {project.dueDate}
+          </p>
+        </div>
+        <div className="project-head__actions">
+          <Button variant="secondary" icon={Share2} onClick={() => navigate(`/projects/${project.id}/sharing`)}>Share</Button>
+          <Button variant="secondary" icon={Plus} onClick={() => { setEditing(null); setTaskOpen(true) }}>Task</Button>
+          <Button variant="primary" icon={FileText} onClick={() => navigate(`/updates/new?project=${project.id}`)}>
+            New update
+          </Button>
+        </div>
+      </header>
+
+      <div className="project-tabs" role="tablist" aria-label="Project sections">
+        {TABS.map((item) => {
+          const active = activeTab === item.id
+          return (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              className={`project-tab ${active ? 'is-active' : ''}`}
+              onClick={() => navigate(item.id === 'overview' ? `/projects/${project.id}` : `/projects/${project.id}/${item.id}`)}
+            >
+              {active ? (
+                <motion.span
+                  layoutId="project-tab"
+                  className="project-tab__bg"
+                  transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                />
+              ) : null}
+              <span className="project-tab__label">
+                {item.label}
+                {item.id === 'tasks' ? <span className="project-tab__count">{stats.total}</span> : null}
+                {item.id === 'updates' ? <span className="project-tab__count">{projectUpdates.length}</span> : null}
+              </span>
+            </button>
+          )
+        })}
+      </div>
+
+      <AnimatePresence mode="wait">
+        <motion.div
+          key={activeTab}
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -6 }}
+          transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+        >
+          {activeTab === 'overview' ? (
+            <div className="project-overview">
+              <div className="project-overview__main">
+                <section className="card">
+                  <SectionHeader title="About this project" description="What the client commissioned" />
+                  <p className="project-desc">{project.description}</p>
+                  <div className="fact-row">
+                    <div className="fact">
+                      <span className="fact__label">Progress</span>
+                      <span className="fact__value tabular">{percent}%</span>
+                    </div>
+                    <div className="fact">
+                      <span className="fact__label">Tasks complete</span>
+                      <span className="fact__value tabular">{stats.completed}/{stats.total}</span>
+                    </div>
+                    <div className="fact">
+                      <span className="fact__label">Open PRs</span>
+                      <span className="fact__value tabular">{project.repo.connected ? 2 : '—'}</span>
+                    </div>
+                    <div className="fact">
+                      <span className="fact__label">Overdue</span>
+                      <span className={`fact__value tabular ${overdue.length ? 'is-danger' : ''}`}>{overdue.length}</span>
+                    </div>
+                  </div>
+                  <div className="progress-line">
+                    <Progress value={percent} tone={project.accent} label="Project progress" />
+                  </div>
+                </section>
+
+                <section className="card">
+                  <SectionHeader
+                    title="Milestones"
+                    description="Suggested delivery phases"
+                    action={<DemoTag>Illustrative</DemoTag>}
+                  />
+                  <ol className="milestones">
+                    {[
+                      { label: 'Discovery & scope', at: 12 },
+                      { label: 'Design system', at: 30 },
+                      { label: 'Core build', at: 62 },
+                      { label: 'QA & accessibility', at: 85 },
+                      { label: 'Launch', at: 100 },
+                    ].map((milestone) => {
+                      const state = percent >= milestone.at ? 'done' : percent >= milestone.at - 22 ? 'active' : 'todo'
+                      return (
+                        <li key={milestone.label} className={`milestone milestone--${state}`}>
+                          <span className="milestone__dot" aria-hidden="true">
+                            {state === 'done' ? <CheckCircle2 size={13} /> : null}
+                          </span>
+                          <span className="milestone__body">
+                            <span className="milestone__label">{milestone.label}</span>
+                            <span className="milestone__meta">
+                              {state === 'done' ? 'Complete' : state === 'active' ? 'In progress' : 'Not started'} · {milestone.at}% of scope
+                            </span>
+                          </span>
+                        </li>
+                      )
+                    })}
+                  </ol>
+                </section>
+
+                <section className="card">
+                  <SectionHeader
+                    title="Open work"
+                    description={`${openTasks(projectTasks).length} tasks remaining`}
+                    action={<button type="button" className="link-btn" onClick={() => navigate(`/projects/${project.id}/tasks`)}>All tasks</button>}
+                  />
+                  <div className="task-group__rows">
+                    {openTasks(projectTasks).slice(0, 4).map((task) => (
+                      <TaskRow
+                        key={task.id}
+                        task={task}
+                        onOpen={openTask}
+                        onStatusChange={(item, status) => updateTask(item.id, { status })}
+                        dense
+                      />
+                    ))}
+                    {openTasks(projectTasks).length === 0 ? (
+                      <EmptyState icon={CheckCircle2} title="No open tasks" description="Everything in this project is complete." compact />
+                    ) : null}
+                  </div>
+                </section>
+
+                <section className="card">
+                  <SectionHeader
+                    title="Latest update"
+                    description="What the client last read"
+                    action={<button type="button" className="link-btn" onClick={() => navigate(`/projects/${project.id}/updates`)}>History</button>}
+                  />
+                  {projectUpdates[0] ? (
+                    <UpdateCard
+                      update={projectUpdates[0]}
+                      project={project}
+                      onOpen={(item) => navigate(`/updates/${item.id}/edit`)}
+                    />
+                  ) : (
+                    <EmptyState icon={FileText} title="No updates yet" description="Write the first client update for this project." compact />
+                  )}
+                </section>
+              </div>
+
+              <aside className="project-overview__side">
+                <section className="card card--center">
+                  <Ring value={percent} size={104} stroke={9} tone="blue">
+                    <span className="ring__value tabular">{percent}%</span>
+                    <span className="ring__label">complete</span>
+                  </Ring>
+                  <p className="card__title">{percent >= 80 ? 'Wrapping up' : percent >= 50 ? 'On track' : 'Early delivery'}</p>
+                  <p className="card__desc">
+                    {stats.completed} of {stats.total} tasks complete · {stats.inReview + stats.inProgress} in flight
+                  </p>
+                  <div className="ring-legend">
+                    {Object.entries({
+                      'To do': stats.todo,
+                      'In progress': stats.inProgress,
+                      'In review': stats.inReview,
+                      Completed: stats.completed,
+                    }).map(([label, value]) => (
+                      <span className="ring-legend__item" key={label}>
+                        <span className={`status-dot status-dot--${STATUS_TONE[label]}`} aria-hidden="true" />
+                        {label} <b>{value}</b>
+                      </span>
+                    ))}
+                  </div>
+                </section>
+
+                <section className="card">
+                  <h2 className="card__title">Project facts</h2>
+                  <ul className="fact-list">
+                    <li><Users size={14} aria-hidden="true" /><span>Client</span><b>{project.client}</b></li>
+                    <li><CalendarDays size={14} aria-hidden="true" /><span>Started</span><b>{project.startDate}</b></li>
+                    <li><Clock size={14} aria-hidden="true" /><span>Target</span><b>{project.dueDate}</b></li>
+                    <li>
+                      <GithubIcon size={14} aria-hidden="true" />
+                      <span>Repository</span>
+                      <b className={project.repo.connected ? '' : 'muted'}>
+                        {project.repo.connected ? project.repo.name : 'Not connected'}
+                      </b>
+                    </li>
+                    {project.repo.connected ? (
+                      <li><GitBranch size={14} aria-hidden="true" /><span>Branch</span><b className="mono">{project.repo.branch}</b></li>
+                    ) : null}
+                    <li>
+                      <Share2 size={14} aria-hidden="true" />
+                      <span>Client access</span>
+                      <b>{share?.enabled && !share.revoked ? 'Link active' : 'Private'}</b>
+                    </li>
+                  </ul>
+                  <p className="card__footnote">Repository connection is display-only. Sample activity only.</p>
+                </section>
+
+                {project.notes ? (
+                  <section className="card card--note">
+                    <h2 className="card__title">Internal note</h2>
+                    <p className="card__desc">{project.notes}</p>
+                    <DemoTag>Not visible to client</DemoTag>
+                  </section>
+                ) : null}
+
+                <section className="card card--accent">
+                  <span className="assist-preview__badge"><Sparkles size={12} aria-hidden="true" /> Assistant</span>
+                  <h2 className="card__title">Summarise for the client</h2>
+                  <p className="card__desc">Turn this project’s updates and tasks into a plain-language summary.</p>
+                  <Button variant="primary" onClick={() => navigate(`/projects/${project.id}/assistant`)}>
+                    Open project assistant <ArrowRight size={14} aria-hidden="true" />
+                  </Button>
+                </section>
+              </aside>
+            </div>
+          ) : null}
+
+          {activeTab === 'tasks' ? (
+            <div className="stack">
+              <div className="section-bar">
+                <p className="muted">{stats.total} tasks · {stats.completed} complete · {overdue.length} overdue</p>
+                <Button variant="primary" size="sm" icon={Plus} onClick={() => { setEditing(null); setTaskOpen(true) }}>Add task</Button>
+              </div>
+              {(['To do', 'In progress', 'In review', 'Completed']).map((status) => {
+                const group = projectTasks.filter((task) => task.status === status)
+                if (!group.length) return null
+                return (
+                  <section className="card card--flush" key={status}>
+                    <SectionHeader
+                      title={status}
+                      description={`${group.length} task${group.length === 1 ? '' : 's'}`}
+                    />
+                    <div className="task-group__rows">
+                      {group.map((task) => (
+                        <TaskRow
+                          key={task.id}
+                          task={task}
+                          onOpen={openTask}
+                          onStatusChange={(item, next) => updateTask(item.id, { status: next })}
+                        />
+                      ))}
+                    </div>
+                  </section>
+                )
+              })}
+              {projectTasks.length === 0 ? (
+                <EmptyState icon={ListChecks} title="No tasks yet" description="Add the first task for this project." action={<Button variant="secondary" onClick={() => { setEditing(null); setTaskOpen(true) }}>Add task</Button>} />
+              ) : null}
+            </div>
+          ) : null}
+
+          {activeTab === 'updates' ? (
+            <div className="stack">
+              <div className="section-bar">
+                <p className="muted">{projectUpdates.length} updates · {projectUpdates.filter((u) => u.status === 'published').length} published</p>
+                <Button variant="primary" size="sm" icon={FileText} onClick={() => navigate(`/updates/new?project=${project.id}`)}>New update</Button>
+              </div>
+              {projectUpdates.length === 0 ? (
+                <EmptyState icon={FileText} title="No updates yet" description="Published updates appear in the client view and the assistant context." />
+              ) : (
+                <div className="updates-list">
+                  {projectUpdates.map((update) => (
+                    <UpdateCard
+                      key={update.id}
+                      update={update}
+                      project={project}
+                      onOpen={(item) => navigate(`/updates/${item.id}/edit`)}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : null}
+
+          {activeTab === 'github' ? <GithubActivity projectId={project.id} embedded /> : null}
+
+          {activeTab === 'assistant' ? (
+            <div className="assistant-layout assistant-layout--project">
+              <div className="card card--flush assistant-card">
+                <AssistantChat projectId={project.id} />
+              </div>
+              <aside className="assistant-side">
+                <section className="card">
+                  <h2 className="card__title">Scoped to this project</h2>
+                  <p className="card__desc">
+                    Answers only draw on {project.name}. Switch projects from the top bar or the assistant page to change context.
+                  </p>
+                  <ul className="fact-list">
+                    <li><ListChecks size={14} aria-hidden="true" /><span>Tasks</span><b>{stats.total}</b></li>
+                    <li><FileText size={14} aria-hidden="true" /><span>Updates</span><b>{projectUpdates.length}</b></li>
+                    <li><GithubIcon size={14} aria-hidden="true" /><span>Repo activity</span><b>Sample</b></li>
+                  </ul>
+                </section>
+                <section className="card card--accent">
+                  <h2 className="card__title">Mock responses only</h2>
+                  <p className="card__desc">
+                    This assistant is a UI demo. Replies come from a fixed set of fixtures and cite sample sources. No API key or model is used.
+                  </p>
+                </section>
+              </aside>
+            </div>
+          ) : null}
+
+          {activeTab === 'sharing' ? <SharePanel projectId={project.id} /> : null}
+        </motion.div>
+      </AnimatePresence>
+
+      <TaskDialog
+        open={taskOpen}
+        onClose={() => setTaskOpen(false)}
+        task={editing}
+        defaultProjectId={project.id}
+      />
+    </div>
+  )
+}
+

@@ -1,0 +1,404 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { motion } from 'framer-motion'
+import {
+  ArrowUp,
+  FileText,
+  GitPullRequest,
+  ListChecks,
+  Sparkles,
+  SquarePen,
+  UserRound,
+} from 'lucide-react'
+import { GithubIcon } from './GithubIcon.jsx'
+import { assistantPrompts, assistantReplies, fallbackReply } from '../data/mock'
+import { useApp } from '../state/store'
+import { Badge, Button, Ring } from './ui'
+
+function ProgressBlock({ block }) {
+  return (
+    <div className="genui genui--progress">
+      <div className="genui__head">
+        <p className="genui__title">{block.title}</p>
+        <Badge tone="blue">{block.status}</Badge>
+      </div>
+      <div className="genui-progress">
+        <Ring value={block.percent} size={64} stroke={6}>
+          <span className="genui-progress__value tabular">{block.percent}%</span>
+        </Ring>
+        <div className="genui-progress__metrics">
+          {block.metrics.map((metric) => (
+            <div className="genui-metric" key={metric.label}>
+              <span className="genui-metric__value">{metric.value}</span>
+              <span className="genui-metric__label">{metric.label}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+      <p className="genui__foot">{block.dueLabel}</p>
+    </div>
+  )
+}
+
+function TasksBlock({ block }) {
+  return (
+    <div className="genui">
+      <div className="genui__head">
+        <p className="genui__title"><ListChecks size={14} aria-hidden="true" /> {block.title}</p>
+      </div>
+      <ul className="genui-tasks">
+        {block.tasks.map((task) => (
+          <li key={task.title} className={task.state === 'overdue' ? 'is-overdue' : ''}>
+            <span className="genui-tasks__marker" aria-hidden="true" />
+            <span className="genui-tasks__body">
+              <span className="genui-tasks__title">{task.title}</span>
+              <span className="genui-tasks__meta">{task.meta}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+function TimelineBlock({ block }) {
+  return (
+    <div className="genui">
+      <div className="genui__head">
+        <p className="genui__title">{block.title}</p>
+      </div>
+      <ol className="genui-timeline">
+        {block.items.map((item) => (
+          <li key={item.label} className={`genui-timeline__item genui-timeline__item--${item.state}`}>
+            <span className="genui-timeline__dot" aria-hidden="true" />
+            <span className="genui-timeline__body">
+              <span className="genui-timeline__label">{item.label}</span>
+              <span className="genui-timeline__meta">{item.meta}</span>
+            </span>
+          </li>
+        ))}
+      </ol>
+    </div>
+  )
+}
+
+function GithubBlock({ block }) {
+  return (
+    <div className="genui">
+      <div className="genui__head">
+        <p className="genui__title"><GithubIcon size={14} aria-hidden="true" /> {block.title}</p>
+        <Badge tone="gray">Sample data</Badge>
+      </div>
+      <ul className="genui-github">
+        {block.items.map((item) => (
+          <li key={item.meta}>
+            <span className={`genui-github__dot genui-github__dot--${item.tone}`} aria-hidden="true" />
+            <span className="genui-github__body">
+              <span className="genui-github__repo">{item.repo}</span>
+              <span className="genui-github__msg mono">{item.detail}</span>
+            </span>
+            <span className="genui-github__meta">{item.meta}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+function StatsBlock({ block }) {
+  const max = Math.max(...block.chart.map((point) => point.value))
+  return (
+    <div className="genui">
+      <div className="genui__head">
+        <p className="genui__title">{block.title}</p>
+      </div>
+      <div className="genui-stats">
+        {block.stats.map((stat) => (
+          <div className="genui-stat" key={stat.label}>
+            <span className="genui-stat__value tabular">{stat.value}</span>
+            <span className="genui-stat__label">{stat.label}</span>
+          </div>
+        ))}
+      </div>
+      <div className="genui-chart" aria-hidden="true">
+        {block.chart.map((point, index) => (
+          <span className="genui-chart__col" key={point.label}>
+            <motion.span
+              className="genui-chart__bar"
+              initial={{ height: 0 }}
+              animate={{ height: `${Math.max(12, (point.value / max) * 100)}%` }}
+              transition={{ delay: 0.05 * index, type: 'spring', stiffness: 180, damping: 22 }}
+            />
+            <span className="genui-chart__label">{point.label}</span>
+          </span>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function FeaturesBlock({ block }) {
+  const total = block.items.reduce((sum, item) => sum + item.value, 0) || 1
+  return (
+    <div className="genui">
+      <div className="genui__head">
+        <p className="genui__title">{block.title}</p>
+        <span className="genui__meta">{total} tasks</span>
+      </div>
+      <ul className="genui-features">
+        {block.items.map((item, index) => (
+          <li key={item.label}>
+            <span className="genui-features__label">{item.label}</span>
+            <span className="genui-features__track">
+              <motion.span
+                className={`genui-features__fill genui-features__fill--${item.tone}`}
+                initial={{ width: 0 }}
+                animate={{ width: `${(item.value / total) * 100}%` }}
+                transition={{ delay: 0.04 * index, duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+              />
+            </span>
+            <span className="genui-features__value tabular">{item.value}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+const BLOCK_RENDERERS = {
+  progress: ProgressBlock,
+  tasks: TasksBlock,
+  timeline: TimelineBlock,
+  github: GithubBlock,
+  stats: StatsBlock,
+  features: FeaturesBlock,
+}
+
+const SOURCE_ICONS = {
+  Update: FileText,
+  Task: ListChecks,
+  Tasks: ListChecks,
+  GitHub: GitPullRequest,
+  Workspace: Sparkles,
+}
+
+function SourceChips({ sources }) {
+  return (
+    <div className="sources">
+      <span className="sources__label">Sources</span>
+      <ul className="sources__list">
+        {sources.map((source) => {
+          const Icon = SOURCE_ICONS[source.kind] ?? FileText
+          return (
+            <li key={`${source.kind}-${source.label}`} className="source-chip" title={`${source.kind} · ${source.meta}`}>
+              <Icon size={12} aria-hidden="true" />
+              <span className="source-chip__kind">{source.kind}</span>
+              <span className="source-chip__label">{source.label}</span>
+              <span className="source-chip__meta">{source.meta}</span>
+            </li>
+          )
+        })}
+      </ul>
+    </div>
+  )
+}
+
+function Message({ message }) {
+  const isUser = message.role === 'user'
+  return (
+    <motion.div
+      className={`msg ${isUser ? 'msg--user' : 'msg--assistant'}`}
+      initial={{ opacity: 0, y: 10, scale: 0.99 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      transition={{ type: 'spring', stiffness: 320, damping: 30 }}
+    >
+      <span className={`msg__avatar ${isUser ? 'msg__avatar--user' : 'msg__avatar--ai'}`} aria-hidden="true">
+        {isUser ? <UserRound size={15} /> : <Sparkles size={15} />}
+      </span>
+      <div className="msg__content">
+        <div className={`msg__bubble ${isUser ? 'is-user' : ''}`}>
+          <p>{message.text}</p>
+        </div>
+        {message.blocks?.length ? (
+          <div className="msg__blocks">
+            {message.blocks.map((block) => {
+              const Renderer = BLOCK_RENDERERS[block.type]
+              return Renderer ? <Renderer key={`${message.id}-${block.type}-${block.title}`} block={block} /> : null
+            })}
+          </div>
+        ) : null}
+        {message.sources?.length ? <SourceChips sources={message.sources} /> : null}
+        <span className="msg__time">{isUser ? 'You' : 'Tusk assistant'} · {message.time}</span>
+      </div>
+    </motion.div>
+  )
+}
+
+function Loading() {
+  return (
+    <div className="msg msg--assistant">
+      <span className="msg__avatar msg__avatar--ai" aria-hidden="true"><Sparkles size={15} /></span>
+      <div className="msg__content">
+        <div className="msg__bubble msg__bubble--typing" aria-label="Assistant is drafting a reply">
+          <span /><span /><span />
+        </div>
+        <span className="msg__time">Reading project data…</span>
+      </div>
+    </div>
+  )
+}
+
+export function AssistantChat({ projectId, compact = false, starterMessage }) {
+  const { projects, updates } = useApp()
+  const project = projects.find((item) => item.id === projectId)
+  const [messages, setMessages] = useState(() => [
+    {
+      id: 'welcome',
+      role: 'assistant',
+      text:
+        starterMessage ??
+        (project
+          ? `I can summarise ${project.name} for you — progress, blockers, tasks and repository activity all come from this workspace’s sample data. What would you like to know?`
+          : 'Ask me about any project in the workspace. I answer from the mock updates, tasks and repository activity stored in this demo.'),
+      sources: project
+        ? [
+            { kind: 'Update', label: latestUpdateTitle(updates, project.id), meta: 'Latest' },
+            { kind: 'Workspace', label: `${project.client} project`, meta: 'Demo data' },
+          ]
+        : [{ kind: 'Workspace', label: 'Sample workspace data', meta: 'Demo only' }],
+      time: 'Now',
+    },
+  ])
+  const [input, setInput] = useState('')
+  const [loading, setLoading] = useState(false)
+  const scrollRef = useRef(null)
+  const timerRef = useRef(null)
+
+  useEffect(() => () => clearTimeout(timerRef.current), [])
+
+  useEffect(() => {
+    const node = scrollRef.current
+    if (node) node.scrollTop = node.scrollHeight
+  }, [messages, loading])
+
+  const suggestions = useMemo(() => {
+    if (project) {
+      return [
+        `How is ${project.name.split(' ')[0]} progressing?`,
+        'What is blocking this project?',
+        'Summarise the latest GitHub activity',
+        'Which tasks are overdue?',
+      ]
+    }
+    return assistantPrompts
+  }, [project])
+
+  const send = (text) => {
+    const value = (text ?? input).trim()
+    if (!value || loading) return
+    const stamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    setMessages((current) => [
+      ...current,
+      { id: `u-${Date.now()}`, role: 'user', text: value, time: stamp },
+    ])
+    setInput('')
+    setLoading(true)
+    timerRef.current = setTimeout(() => {
+      const reply = assistantReplies.find((item) => item.match.test(value)) ?? fallbackReply
+      setMessages((current) => [
+        ...current,
+        {
+          id: `a-${Date.now()}`,
+          role: 'assistant',
+          text: reply.text,
+          blocks: reply.blocks,
+          sources: reply.sources,
+          time: stamp,
+        },
+      ])
+      setLoading(false)
+    }, 850)
+  }
+
+  const reset = () => {
+    clearTimeout(timerRef.current)
+    setLoading(false)
+    setMessages((current) => current.slice(0, 1))
+  }
+
+  return (
+    <div className={`assistant ${compact ? 'assistant--compact' : ''}`}>
+      <div className="assistant__head">
+        <div className="assistant__identity">
+          <span className="assistant__mark"><Sparkles size={16} aria-hidden="true" /></span>
+          <span>
+            <span className="assistant__name">Project assistant</span>
+            <span className="assistant__meta">
+              {project ? project.name : 'All projects'} · mock responses
+            </span>
+          </span>
+        </div>
+        <Button variant="ghost" size="sm" icon={SquarePen} onClick={reset}>New chat</Button>
+      </div>
+
+      <div className="assistant__scroll" ref={scrollRef}>
+        <div className="assistant__messages">
+          {messages.map((message) => <Message key={message.id} message={message} />)}
+          {loading ? <Loading /> : null}
+        </div>
+      </div>
+
+      <div className="assistant__composer-wrap">
+        <div className="assistant__suggestions" aria-label="Suggested questions">
+          {suggestions.map((question) => (
+            <button
+              key={question}
+              type="button"
+              className="suggestion"
+              onClick={() => send(question)}
+              disabled={loading}
+            >
+              {question}
+            </button>
+          ))}
+        </div>
+        <form
+          className="composer"
+          onSubmit={(event) => {
+            event.preventDefault()
+            send()
+          }}
+        >
+          <label htmlFor="assistant-input" className="sr-only">Ask the project assistant</label>
+          <textarea
+            id="assistant-input"
+            rows={1}
+            value={input}
+            onChange={(event) => setInput(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.shiftKey) {
+                event.preventDefault()
+                send()
+              }
+            }}
+            placeholder="Ask about progress, blockers, tasks…"
+          />
+          <button type="submit" className="composer__send" aria-label="Send message" disabled={!input.trim() || loading}>
+            <ArrowUp size={17} aria-hidden="true" />
+          </button>
+        </form>
+        <p className="assistant__disclaimer">
+          Demo assistant · answers are predefined mock responses using sample data. No AI model is connected.
+        </p>
+      </div>
+    </div>
+  )
+}
+
+function latestUpdateTitle(updates, projectId) {
+  const latest = updates
+    .filter((update) => update.projectId === projectId)
+    .sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt))[0]
+  return latest ? latest.title : 'No updates yet'
+}
+
+export { SourceChips }
