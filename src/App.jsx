@@ -20,9 +20,11 @@ import { GithubActivity } from './pages/GithubActivity'
 import { Assistant } from './pages/Assistant'
 import { Sharing } from './pages/Sharing'
 import { Settings } from './pages/Settings'
+import { Admin } from './pages/Admin'
 import { ClientView } from './pages/ClientView'
-import { Compass } from 'lucide-react'
+import { Compass, Lock } from 'lucide-react'
 import { GithubIcon } from './components/GithubIcon.jsx'
+import { PLAN_PRICE } from './state/store'
 import './styles/layout.css'
 import './styles/ui.css'
 import './styles/pages.css'
@@ -41,9 +43,64 @@ function useMediaQuery(query) {
   return matches
 }
 
+function Paywall({ title, message }) {
+  const { purchasePlan, hasPaidPlan, profile } = useApp()
+  const { navigate } = useRouter()
+  const [busy, setBusy] = useState(false)
+
+  const pay = () => {
+    setBusy(true)
+    const result = purchasePlan({ method: 'PayMongo (mock)' })
+    setBusy(false)
+    if (!result?.error) navigate('/overview')
+  }
+
+  if (hasPaidPlan) return null
+
+  const name = (profile?.name || 'there').split(' ')[0]
+
+  return (
+    <div className="page">
+      <div className="card" style={{ maxWidth: 680, margin: '24px auto', display: 'flex', flexDirection: 'column', gap: 16, padding: 28 }}>
+        <p className="eyebrow">Welcome to Tusk</p>
+        <h1 className="page-title" style={{ fontSize: 32, lineHeight: 1.15 }}>{title || `Hi ${name}, you are almost ready!`}</h1>
+        <p className="page-head__desc" style={{ fontSize: 14.5 }}>
+          {message || 'We are happy to have you here. You can create 1 project for free and set up your account. When you are ready, pay once to unlock sharing and all other features.'}
+        </p>
+        <div className="admin-banner" role="note" style={{ borderColor: 'rgba(59,130,246,0.18)', background: 'rgba(59,130,246,0.06)' }}>
+          <Lock size={17} aria-hidden="true" />
+          <p><strong>Mock payment.</strong> This is only a test. No real money is charged.</p>
+        </div>
+        <div className="card" style={{ background: 'var(--surface-2)' }}>
+          <p className="card__title">Tusk Complete</p>
+          <p className="stat__value" style={{ marginTop: 6 }}>₱{PLAN_PRICE}</p>
+          <p className="card__desc">One-time payment. Full access after payment.</p>
+          <ul style={{ margin: '10px 0 0', paddingLeft: 18, color: 'var(--text-secondary)', fontSize: 13, lineHeight: 1.8 }}>
+            <li>Create unlimited projects</li>
+            <li>Share projects with your client</li>
+            <li>Use tasks, updates, GitHub activity, and AI assistant</li>
+          </ul>
+        </div>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          <button type="button" className="btn btn--primary" onClick={pay} disabled={busy}>
+            {busy ? 'Processing...' : 'Pay now (mock)'}
+          </button>
+          <button type="button" className="btn btn--secondary" onClick={() => navigate('/projects')}>
+            Start with 1 free project
+          </button>
+          <button type="button" className="btn btn--secondary" onClick={() => navigate('/settings')}>
+            Go to Settings
+          </button>
+        </div>
+        <p className="muted" style={{ fontSize: 12.5 }}>Signed in as {profile?.email || 'user'}.</p>
+      </div>
+    </div>
+  )
+}
+
 function Workspace() {
   const { path, segments, query, navigate } = useRouter()
-  const { preferences, setPreferences, toasts, dismissToast, isAuthenticated, profile } = useApp()
+  const { preferences, setPreferences, toasts, dismissToast, isAuthenticated, profile, hasPaidPlan } = useApp()
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [splash, setSplash] = useState(false)
@@ -116,6 +173,16 @@ function Workspace() {
   const isClientView = root === 'client'
   const isLanding = root === 'welcome'
   const isAuthRoute = root === 'auth' || root === 'login'
+  const isAdminRoute = root === 'admin'
+
+  if (isAdminRoute) {
+    return (
+      <>
+        <Admin />
+        <ToastStack toasts={toasts} onDismiss={dismissToast} />
+      </>
+    )
+  }
 
   if (isLanding) {
     return (
@@ -145,8 +212,26 @@ function Workspace() {
   }
 
   let page = null
-  if (isClientView) {
+  const needsPayment = isAuthenticated && !hasPaidPlan && !isClientView
+  const projectTab = root === 'projects' ? (third || 'overview') : null
+  const blockedProjectTab = projectTab && ['sharing', 'github', 'assistant', 'tasks', 'updates', 'chat'].includes(projectTab)
+  const allowedWhenUnpaid =
+    !root ||
+    root === 'overview' ||
+    root === 'settings' ||
+    root === 'upgrade' ||
+    root === 'projects' // project page allowed, but some tabs/actions are blocked below
+
+  if (needsPayment && (!allowedWhenUnpaid || blockedProjectTab || root === 'tasks' || root === 'updates' || root === 'assistant' || root === 'github' || root === 'sharing')) {
+    const msg =
+      root === 'sharing' || projectTab === 'sharing'
+        ? 'Sharing with a client is available after payment. You can still create 1 project for free.'
+        : 'This feature is available after payment. You can still create 1 project for free and use Settings.'
+    page = <Paywall title="Unlock the full workspace" message={msg} />
+  } else if (isClientView) {
     page = <ClientView projectId={second ?? ''} />
+  } else if (root === 'upgrade') {
+    page = <Paywall />
   } else if (!root || root === 'overview' || root === 'auth' || root === 'login') {
     page = <Overview />
   } else if (root === 'projects') {

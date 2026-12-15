@@ -5,6 +5,15 @@ const AppContext = createContext(null)
 const THEME_KEY = 'tusk-theme'
 const ACCOUNTS_KEY = 'tusk-accounts'
 const SESSION_KEY = 'tusk-session'
+const PURCHASES_KEY = 'tusk-purchases'
+const PURCHASES_SEEDED_KEY = 'tusk-purchases-seeded'
+const BUGS_KEY = 'tusk-bug-reports'
+const BUGS_SEEDED_KEY = 'tusk-bug-reports-seeded'
+const ADMIN_LOG_KEY = 'tusk-admin-log'
+
+export const PLAN_PRICE = 99
+
+export const ADMIN_EMAIL = 'admin@tusk.local'
 
 function readJSON(key, fallback) {
   try {
@@ -43,6 +52,77 @@ function normalizeEmail(email) {
   return String(email || '').trim().toLowerCase()
 }
 
+function seedPurchases() {
+  const demoUsers = [
+    { name: 'Maria Clara Santos', email: 'maria.santos@gmail.com', role: 'Developer', location: 'Manila, PH' },
+    { name: 'Joshua Reyes', email: 'j.reyes@studio.dev', role: 'Product Manager', location: 'Quezon City, PH' },
+    { name: 'Ana Lim', email: 'ana.lim@freelance.io', role: 'Freelancer', location: 'Cebu, PH' },
+    { name: 'Paolo Dela Cruz', email: 'paolo.dc@agencyco.ph', role: 'Project Manager', location: 'Makati, PH' },
+  ]
+  const accounts = readJSON(ACCOUNTS_KEY, [])
+  const now = Date.now()
+  const day = 86400000
+  const seedAccount = (user, daysAgo) => ({
+    email: user.email,
+    password: '',
+    social: 'google',
+    createdAt: new Date(now - daysAgo * day).toISOString(),
+    demo: true,
+    profile: { name: user.name, email: user.email, role: user.role, location: user.location, timezone: 'Asia/Manila · GMT+8' },
+    preferences: { compactSidebar: false, weekStartsMonday: true, emailDigest: true, taskAlerts: true, clientUpdates: true, weeklySummary: false },
+    theme: 'system',
+  })
+  const extras = demoUsers.filter((u) => !accounts.some((a) => normalizeEmail(a.email) === u.email)).map((u) => seedAccount(u, 9 + demoUsers.indexOf(u) * 4))
+  const allAccounts = [...extras, ...accounts]
+  writeJSON(ACCOUNTS_KEY, allAccounts)
+  const purchases = demoUsers.map((user, i) => ({
+    id: `buy-demo-${i + 1}`,
+    email: user.email,
+    name: user.name,
+    plan: 'Tusk Complete',
+    amount: PLAN_PRICE,
+    currency: 'PHP',
+    status: i === 3 ? 'pending' : 'paid',
+    method: i % 2 === 0 ? 'GCash' : 'Card',
+    purchasedAt: new Date(now - (6 + i * 3) * day).toISOString(),
+    demo: true,
+  }))
+  writeJSON(PURCHASES_KEY, purchases)
+  try { localStorage.setItem(PURCHASES_SEEDED_KEY, '1') } catch { /* ignore */ }
+}
+
+function readPurchases() {
+  try {
+    if (!localStorage.getItem(PURCHASES_SEEDED_KEY)) seedPurchases()
+  } catch { /* ignore */ }
+  return readJSON(PURCHASES_KEY, [])
+}
+
+function readAccounts() {
+  try {
+    if (!localStorage.getItem(PURCHASES_SEEDED_KEY)) seedPurchases()
+  } catch { /* ignore */ }
+  return readJSON(ACCOUNTS_KEY, [])
+}
+
+function seedBugReports() {
+  const now = Date.now()
+  const day = 86400000
+  const reports = [
+    { id: 'bug-demo-1', name: 'Maria Clara Santos', email: 'maria.santos@gmail.com', subject: 'Task page does not load', details: 'I open Tasks and the page stays blank. I tried to refresh the page but it did not help.', status: 'open', priority: 'High', adminNote: '', createdAt: new Date(now - 2 * day).toISOString(), demo: true },
+    { id: 'bug-demo-2', name: 'Joshua Reyes', email: 'j.reyes@studio.dev', subject: 'Wrong total in purchases', details: 'The amount shows the wrong value after I change a purchase status.', status: 'in review', priority: 'Medium', adminNote: 'Check totals after status change.', createdAt: new Date(now - 5 * day).toISOString(), demo: true },
+  ]
+  writeJSON(BUGS_KEY, reports)
+  try { localStorage.setItem(BUGS_SEEDED_KEY, '1') } catch { /* ignore */ }
+}
+
+function readBugReports() {
+  try {
+    if (!localStorage.getItem(BUGS_SEEDED_KEY)) seedBugReports()
+  } catch { /* ignore */ }
+  return readJSON(BUGS_KEY, [])
+}
+
 export function AppProvider({ children }) {
   const [session, setSession] = useState(() => readJSON(SESSION_KEY, null))
   const [projects, setProjects] = useState([])
@@ -68,8 +148,17 @@ export function AppProvider({ children }) {
     clientUpdates: true,
     weeklySummary: false,
   })
+  const [allAccounts, setAllAccounts] = useState(() => readAccounts())
+  const [allPurchases, setAllPurchases] = useState(() => readPurchases())
+  const [allBugReports, setAllBugReports] = useState(() => readBugReports())
   const timers = useRef(new Map())
   const hydratedFor = useRef(null)
+
+  const hasPaidPlan = useMemo(() => {
+    const email = normalizeEmail(session?.email)
+    if (!email) return false
+    return allPurchases.some((p) => normalizeEmail(p.email) === email && p.status === 'paid')
+  }, [allPurchases, session?.email])
 
   useEffect(() => {
     const root = document.documentElement
@@ -102,6 +191,176 @@ export function AppProvider({ children }) {
     timers.current.delete(id)
     setToasts((current) => current.filter((item) => item.id !== id))
   }, [])
+
+  const [adminLog, setAdminLog] = useState(() => readJSON(ADMIN_LOG_KEY, []))
+
+  const refreshAdminData = useCallback(() => {
+    setAllAccounts(readAccounts())
+    setAllPurchases(readPurchases())
+    setAllBugReports(readBugReports())
+    setAdminLog(readJSON(ADMIN_LOG_KEY, []))
+  }, [])
+
+  const logAdminAction = useCallback((action, detail = '') => {
+    const entry = {
+      id: `log-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
+      action,
+      detail,
+      at: new Date().toISOString(),
+    }
+    const next = [entry, ...readJSON(ADMIN_LOG_KEY, [])].slice(0, 50)
+    writeJSON(ADMIN_LOG_KEY, next)
+    setAdminLog(next)
+  }, [])
+
+  const purchasePlan = useCallback(
+    ({ method = 'GCash' } = {}) => {
+      const email = normalizeEmail(session?.email || profile?.email)
+      if (!email) return { error: 'Sign in first, then buy the plan.' }
+      const existing = readPurchases()
+      const alreadyPaid = existing.some((p) => normalizeEmail(p.email) === email && p.status === 'paid')
+      if (alreadyPaid) return { error: 'You already own Tusk Complete.' }
+      const purchase = {
+        id: `buy-${Date.now()}`,
+        ref: `PM-${Date.now().toString().slice(-8)}`,
+        email,
+        name: profile?.name ?? email,
+        plan: 'Tusk Complete',
+        amount: PLAN_PRICE,
+        currency: 'PHP',
+        status: 'paid',
+        method,
+        purchasedAt: new Date().toISOString(),
+      }
+      writeJSON(PURCHASES_KEY, [purchase, ...existing])
+      // mark the user's account as a buyer
+      const accounts = readJSON(ACCOUNTS_KEY, [])
+      writeJSON(ACCOUNTS_KEY, accounts.map((a) => (normalizeEmail(a.email) === email ? { ...a, plan: 'Tusk Complete', purchasedAt: purchase.purchasedAt } : a)))
+      refreshAdminData()
+      toast('Payment successful (demo)', 'success', `Tusk Complete · ₱${PLAN_PRICE} · ${method}`)
+      return { purchase }
+    },
+    [profile, session, refreshAdminData, toast],
+  )
+
+  const markUserPaid = useCallback((email, method = 'Manual (admin)') => {
+    const clean = normalizeEmail(email)
+    const accounts = readJSON(ACCOUNTS_KEY, [])
+    const account = accounts.find((a) => normalizeEmail(a.email) === clean)
+    if (!clean || !account) return { error: 'User not found.' }
+    const existing = readPurchases()
+    if (existing.some((p) => normalizeEmail(p.email) === clean && p.status === 'paid')) {
+      return { error: 'This user is already marked as paid.' }
+    }
+    const purchase = {
+      id: `buy-${Date.now()}`,
+      ref: `MAN-${Date.now().toString().slice(-8)}`,
+      email: clean,
+      name: account.profile?.name ?? clean,
+      plan: 'Tusk Complete',
+      amount: PLAN_PRICE,
+      currency: 'PHP',
+      status: 'paid',
+      method,
+      purchasedAt: new Date().toISOString(),
+      manual: true,
+    }
+    writeJSON(PURCHASES_KEY, [purchase, ...existing])
+    writeJSON(ACCOUNTS_KEY, accounts.map((a) => (normalizeEmail(a.email) === clean ? { ...a, plan: 'Tusk Complete', purchasedAt: purchase.purchasedAt } : a)))
+    logAdminAction('Marked user as paid', clean)
+    refreshAdminData()
+    toast('User marked as paid', 'success', clean)
+    return { purchase }
+  }, [refreshAdminData, toast, logAdminAction])
+
+  const setPurchaseStatus = useCallback(
+    (id, status) => {
+      const next = readPurchases().map((p) => (p.id === id ? { ...p, status } : p))
+      writeJSON(PURCHASES_KEY, next)
+      logAdminAction('Changed purchase status', `${id} → ${status}`)
+      refreshAdminData()
+      toast('Purchase updated', 'success', status)
+    },
+    [refreshAdminData, toast, logAdminAction],
+  )
+
+  const deletePurchase = useCallback(
+    (id) => {
+      writeJSON(PURCHASES_KEY, readPurchases().filter((p) => p.id !== id))
+      logAdminAction('Deleted purchase', id)
+      refreshAdminData()
+      toast('Purchase removed', 'neutral')
+    },
+    [refreshAdminData, toast, logAdminAction],
+  )
+
+  const deleteUserAccount = useCallback(
+    (email) => {
+      const clean = normalizeEmail(email)
+      if (clean === normalizeEmail(session?.email)) return { error: 'You cannot delete your own account here.' }
+      writeJSON(ACCOUNTS_KEY, readJSON(ACCOUNTS_KEY, []).filter((a) => normalizeEmail(a.email) !== clean))
+      logAdminAction('Deleted user', clean)
+      refreshAdminData()
+      toast('User removed', 'neutral', clean)
+      return {}
+    },
+    [refreshAdminData, session, toast, logAdminAction],
+  )
+
+  const submitBugReport = useCallback(
+    ({ subject, details } = {}) => {
+      const cleanSubject = String(subject || '').trim()
+      const cleanDetails = String(details || '').trim()
+      if (!cleanSubject) return { error: 'Write a short subject for the problem.' }
+      if (cleanDetails.length < 10) return { error: 'Write a few more details about the problem.' }
+      const report = {
+        id: `bug-${Date.now()}`,
+        name: profile?.name || session?.name || 'User',
+        email: normalizeEmail(session?.email || profile?.email),
+        subject: cleanSubject,
+        details: cleanDetails,
+        status: 'open',
+        priority: 'Medium',
+        adminNote: '',
+        createdAt: new Date().toISOString(),
+      }
+      writeJSON(BUGS_KEY, [report, ...readBugReports()])
+      refreshAdminData()
+      toast('Bug report sent', 'success', 'Thank you. The developer can see it in the Admin Panel.')
+      return { report }
+    },
+    [profile, session, refreshAdminData, toast],
+  )
+
+  const setBugReportStatus = useCallback(
+    (id, status) => {
+      const next = readBugReports().map((b) => (b.id === id ? { ...b, status } : b))
+      writeJSON(BUGS_KEY, next)
+      logAdminAction('Changed bug status', `${id} → ${status}`)
+      refreshAdminData()
+      toast('Bug report updated', 'success', status)
+    },
+    [refreshAdminData, toast, logAdminAction],
+  )
+
+  const updateBugReport = useCallback(
+    (id, patch) => {
+      const next = readBugReports().map((b) => (b.id === id ? { ...b, ...patch } : b))
+      writeJSON(BUGS_KEY, next)
+      logAdminAction('Updated bug report', id)
+      refreshAdminData()
+    },
+    [refreshAdminData, logAdminAction],
+  )
+
+  const deleteBugReport = useCallback(
+    (id) => {
+      writeJSON(BUGS_KEY, readBugReports().filter((b) => b.id !== id))
+      refreshAdminData()
+      toast('Bug report removed', 'neutral')
+    },
+    [refreshAdminData, toast],
+  )
 
   const applyWorkspace = useCallback((email, savedProfile) => {
     const data = { ...emptyWorkspace(), ...(readJSON(workspaceKey(email), {})) }
@@ -217,6 +476,7 @@ export function AppProvider({ children }) {
       const data = readJSON(workspaceKey(cleanEmail), null)
       if (!data) writeJSON(workspaceKey(cleanEmail), emptyWorkspace())
       persistSession(account)
+      refreshAdminData()
       toast('Account created', 'success', `Welcome, ${cleanName.split(' ')[0]}. Your workspace is empty and ready.`)
       return { account }
     },
@@ -231,6 +491,7 @@ export function AppProvider({ children }) {
       if (!account) return { error: 'No account found for this email. Register first.' }
       if (account.password !== password) return { error: 'Incorrect password. Try again.' }
       persistSession(account)
+      refreshAdminData()
       toast('Welcome back', 'success', account.profile.name)
       return { account }
     },
@@ -270,6 +531,7 @@ export function AppProvider({ children }) {
       }
       if (!readJSON(workspaceKey(identity.email), null)) writeJSON(workspaceKey(identity.email), emptyWorkspace())
       persistSession(account)
+      refreshAdminData()
       toast('Signed in with Google (mock)', 'success', account.profile.name)
       return { account }
     },
@@ -288,6 +550,7 @@ export function AppProvider({ children }) {
       const task = {
         id: `t-${Date.now()}`,
         projectId: values.projectId,
+        milestoneId: values.milestoneId ?? '',
         title: values.title.trim(),
         description: values.description.trim(),
         status: values.status,
@@ -302,6 +565,36 @@ export function AppProvider({ children }) {
       return task
     },
     [toast],
+  )
+
+  const addTasksToMilestone = useCallback(
+    ({ projectId, milestoneId, titles }) => {
+      const clean = (Array.isArray(titles) ? titles : [])
+        .map((t) => String(t || '').trim())
+        .filter(Boolean)
+      if (!projectId || !milestoneId || clean.length === 0) return []
+      const now = Date.now()
+      const newTasks = clean.map((title, index) => ({
+        id: `t-${now}-${index}-${Math.random().toString(16).slice(2, 6)}`,
+        projectId,
+        milestoneId,
+        title,
+        description: '',
+        status: 'To do',
+        priority: 'Medium',
+        assignee: profile?.email ?? 'me',
+        due: '',
+        github: null,
+        labels: [],
+      }))
+      setTasks((current) => [...newTasks, ...current])
+      toast(
+        newTasks.length === 1 ? 'Task added to milestone' : `${newTasks.length} tasks added to milestone`,
+        'success',
+      )
+      return newTasks
+    },
+    [profile, toast],
   )
 
   const updateTask = useCallback(
@@ -324,6 +617,10 @@ export function AppProvider({ children }) {
 
   const createProject = useCallback(
     (values) => {
+      if (!hasPaidPlan && projects.length >= 1) {
+        toast('Free plan limit', 'error', 'You can add only 1 project on the free plan. Pay to add more.')
+        return null
+      }
       const baseId =
         values.name
           .toLowerCase()
@@ -382,7 +679,7 @@ export function AppProvider({ children }) {
       toast('Project created', 'success', project.name)
       return project
     },
-    [projects, toast],
+    [projects, toast, hasPaidPlan],
   )
 
   const addUpdate = useCallback(
@@ -530,6 +827,21 @@ export function AppProvider({ children }) {
     () => ({
       session,
       isAuthenticated: Boolean(session?.email && profile),
+      isAdmin: normalizeEmail(session?.email) === ADMIN_EMAIL,
+      allAccounts,
+      allPurchases,
+      allBugReports,
+      adminLog,
+      purchasePlan,
+      markUserPaid,
+      setPurchaseStatus,
+      deletePurchase,
+      deleteUserAccount,
+      submitBugReport,
+      setBugReportStatus,
+      updateBugReport,
+      deleteBugReport,
+      refreshAdminData,
       register,
       login,
       socialLogin,
@@ -544,6 +856,7 @@ export function AppProvider({ children }) {
       profile,
       preferences,
       theme,
+      hasPaidPlan,
       setTheme: setThemeState,
       setProfile,
       setPreferences,
@@ -561,11 +874,26 @@ export function AppProvider({ children }) {
       toggleMilestone,
       addMilestone,
       removeMilestone,
+      addTasksToMilestone,
       sendProjectMessage,
     }),
     [
       session,
       profile,
+      allAccounts,
+      allPurchases,
+      allBugReports,
+      adminLog,
+      purchasePlan,
+      markUserPaid,
+      setPurchaseStatus,
+      deletePurchase,
+      deleteUserAccount,
+      submitBugReport,
+      setBugReportStatus,
+      updateBugReport,
+      deleteBugReport,
+      refreshAdminData,
       register,
       login,
       socialLogin,
@@ -593,6 +921,7 @@ export function AppProvider({ children }) {
       toggleMilestone,
       addMilestone,
       removeMilestone,
+      addTasksToMilestone,
       sendProjectMessage,
     ],
   )

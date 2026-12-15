@@ -225,6 +225,7 @@ export function UpdateEditor({ updateId }) {
 
   const project = projects.find((item) => item.id === form.projectId)
   const projectTasks = tasks.filter((task) => task.projectId === form.projectId).slice(0, 6)
+  const completedTasks = tasks.filter((task) => task.projectId === form.projectId && task.status === 'Completed')
   const values = {
     projectId: form.projectId,
     title: form.title,
@@ -348,21 +349,72 @@ export function UpdateEditor({ updateId }) {
                 ['completed', 'What was completed', 'One item per line. These become bullets in the published update.'],
                 ['inProgress', 'Currently in progress', 'Work the client should expect to move this week.'],
                 ['blockers', 'Blockers & pending work', 'Anything waiting on the client, a vendor, or another team.'],
-              ].map(([key, label, hint]) => (
-                <label className="editor-block" key={key}>
-                  <span className="editor-block__label">
-                    {label}
-                    <span className="editor-block__hint">{hint}</span>
-                  </span>
-                  <textarea
-                    className="editor-textarea"
-                    rows={4}
-                    value={form[key]}
-                    onChange={(event) => setForm({ ...form, [key]: event.target.value })}
-                    placeholder="Start typing…"
-                  />
-                </label>
-              ))}
+              ].map(([key, label, hint]) => {
+                const suggestions =
+                  key === 'completed'
+                    ? completedTasks.filter((task) => !form.completed.toLowerCase().includes(task.title.toLowerCase()))
+                    : []
+                return (
+                  <div className="editor-block" key={key}>
+                    <label className="editor-block__label" htmlFor={`update-${key}`}>
+                      {label}
+                      <span className="editor-block__hint">{hint}</span>
+                    </label>
+                    <textarea
+                      id={`update-${key}`}
+                      className="editor-textarea"
+                      rows={4}
+                      value={form[key]}
+                      onChange={(event) => setForm({ ...form, [key]: event.target.value })}
+                      placeholder="Start typing…"
+                    />
+                    {key === 'completed' && suggestions.length > 0 ? (
+                      <div className="editor-suggest">
+                        <p className="editor-suggest__title">Completed tasks suggestion</p>
+                        <p className="editor-suggest__hint">These tasks are done. Click one to add it.</p>
+                        <div className="editor-suggest__list">
+                          {suggestions.map((task) => (
+                            <button
+                              key={task.id}
+                              type="button"
+                              className="editor-suggest__item"
+                              onClick={() =>
+                                setForm((current) => ({
+                                  ...current,
+                                  completed: current.completed.trim()
+                                    ? `${current.completed.trim()}\n${task.title}`
+                                    : task.title,
+                                }))
+                              }
+                            >
+                              <span className="editor-suggest__plus" aria-hidden="true">+</span>
+                              <span>{task.title}</span>
+                            </button>
+                          ))}
+                          {suggestions.length > 1 ? (
+                            <button
+                              type="button"
+                              className="editor-suggest__item editor-suggest__item--all"
+                              onClick={() =>
+                                setForm((current) => ({
+                                  ...current,
+                                  completed: [
+                                    ...splitLines(current.completed),
+                                    ...suggestions.map((task) => task.title),
+                                  ].join('\n'),
+                                }))
+                              }
+                            >
+                              <span className="editor-suggest__plus" aria-hidden="true">+</span>
+                              <span>Add all completed tasks</span>
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                )
+              })}
 
               <div className="editor-attachments">
                 <div className="editor-block__label">

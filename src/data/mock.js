@@ -154,3 +154,91 @@ export const fallbackReply = {
   ],
   sources: [{ kind: 'Workspace', label: 'Demo mode', meta: 'No AI connected' }],
 }
+
+/* Mock GitHub activity (demo only). */
+const REPO_ACTIVITY = {
+  'hanz/bidit-mobile': {
+    language: 'TypeScript',
+    commits: [
+      { sha: 'a1f3c9d', message: 'feat: add bid confirmation screen', author: 'hanz', time: '2 hours ago', stats: '+142 -18' },
+      { sha: 'b7e2a10', message: 'fix: prevent double submit on place bid', author: 'hanz', time: '5 hours ago', stats: '+24 -9' },
+      { sha: 'c9d4b22', message: 'refactor: clean up auction card styles', author: 'maria', time: 'Yesterday', stats: '+58 -61' },
+      { sha: 'd2a8f11', message: 'chore: update expo and dependencies', author: 'hanz', time: '2 days ago', stats: '+12 -12' },
+      { sha: 'e5c1b77', message: 'feat: add seller profile preview', author: 'maria', time: '3 days ago', stats: '+210 -6' },
+    ],
+    pulls: [
+      { number: 24, title: 'Add bid confirmation and receipt view', author: 'hanz', branch: 'feat/bid-confirmation', state: 'Open', checks: 'Passing', stats: '+166 -27', updated: '2 hours ago' },
+      { number: 23, title: 'Fix payment status refresh', author: 'maria', branch: 'fix/payment-refresh', state: 'Merged', checks: 'Passing', stats: '+44 -19', updated: 'Yesterday' },
+      { number: 22, title: 'Improve onboarding copy', author: 'hanz', branch: 'chore/onboarding-copy', state: 'Merged', checks: 'Passing', stats: '+18 -18', updated: '3 days ago' },
+    ],
+    issues: [
+      { number: 41, title: 'Bid button can submit twice on slow network', author: 'maria', state: 'Closed', labels: ['bug', 'mobile'], updated: '5 hours ago' },
+      { number: 40, title: 'Add empty state for watchlist', author: 'hanz', state: 'Open', labels: ['ui', 'enhancement'], updated: '1 day ago' },
+      { number: 39, title: 'Profile image is blurry on Android', author: 'maria', state: 'Open', labels: ['bug', 'android'], updated: '4 days ago' },
+    ],
+  },
+  'hanz/bidit-web': {
+    language: 'JavaScript',
+    commits: [
+      { sha: 'f3b9a20', message: 'feat: add seller dashboard filters', author: 'hanz', time: '1 hour ago', stats: '+96 -14' },
+      { sha: 'a8c4d10', message: 'fix: correct total price on checkout', author: 'maria', time: 'Yesterday', stats: '+18 -7' },
+      { sha: 'b2e7c55', message: 'style: tighten spacing on project cards', author: 'hanz', time: '2 days ago', stats: '+32 -28' },
+      { sha: 'c1d9e44', message: 'docs: update setup notes in README', author: 'maria', time: '4 days ago', stats: '+22 -3' },
+    ],
+    pulls: [
+      { number: 12, title: 'Seller dashboard filters and search', author: 'hanz', branch: 'feat/dashboard-filters', state: 'Open', checks: 'Passing', stats: '+120 -20', updated: '1 hour ago' },
+      { number: 11, title: 'Checkout total fix', author: 'maria', branch: 'fix/checkout-total', state: 'Merged', checks: 'Passing', stats: '+18 -7', updated: 'Yesterday' },
+    ],
+    issues: [
+      { number: 18, title: 'Checkout shows wrong total with discount', author: 'hanz', state: 'Closed', labels: ['bug', 'checkout'], updated: 'Yesterday' },
+      { number: 17, title: 'Add loading state to dashboard table', author: 'maria', state: 'Open', labels: ['ui'], updated: '3 days ago' },
+    ],
+  },
+  'hanz/tusk-api': {
+    language: 'Node.js',
+    commits: [
+      { sha: 'd7a1c33', message: 'feat: add project summary endpoint', author: 'hanz', time: '3 hours ago', stats: '+188 -10' },
+      { sha: 'e2f4b90', message: 'fix: handle missing auth header', author: 'maria', time: 'Yesterday', stats: '+15 -4' },
+      { sha: 'f9b2d71', message: 'test: add checks for task status updates', author: 'hanz', time: '2 days ago', stats: '+74 -0' },
+      { sha: 'a3c8e12', message: 'chore: clean up env config', author: 'maria', time: '5 days ago', stats: '+9 -11' },
+    ],
+    pulls: [
+      { number: 9, title: 'Project summary endpoint', author: 'hanz', branch: 'feat/project-summary', state: 'Open', checks: 'Passing', stats: '+201 -12', updated: '3 hours ago' },
+      { number: 8, title: 'Auth header validation', author: 'maria', branch: 'fix/auth-header', state: 'Merged', checks: 'Passing', stats: '+15 -4', updated: 'Yesterday' },
+    ],
+    issues: [
+      { number: 14, title: 'API returns 500 when auth header is missing', author: 'hanz', state: 'Closed', labels: ['bug', 'api'], updated: 'Yesterday' },
+      { number: 13, title: 'Add rate limit for public endpoints', author: 'maria', state: 'Open', labels: ['security'], updated: '6 days ago' },
+    ],
+  },
+}
+
+function genericActivity(repoName) {
+  const short = repoName.split('/').pop() || 'project'
+  return {
+    language: '—',
+    commits: [
+      { sha: 'c0ffee1', message: `feat: update ${short} main flow`, author: 'you', time: 'Today', stats: '+64 -8' },
+      { sha: 'bada551', message: `fix: small bug in ${short}`, author: 'you', time: 'Yesterday', stats: '+12 -3' },
+      { sha: 'feed123', message: `chore: clean up ${short} files`, author: 'you', time: '2 days ago', stats: '+20 -20' },
+    ],
+    pulls: [
+      { number: 1, title: `Improve ${short} setup`, author: 'you', branch: 'feat/setup', state: 'Open', checks: 'Passing', stats: '+40 -5', updated: 'Today' },
+    ],
+    issues: [
+      { number: 1, title: `Review ${short} edge cases`, author: 'you', state: 'Open', labels: ['todo'], updated: 'Today' },
+    ],
+  }
+}
+
+export function getMockGithubActivity(repoName) {
+  const key = String(repoName || '').trim().toLowerCase()
+  const found = Object.entries(REPO_ACTIVITY).find(([name]) => name.toLowerCase() === key)
+  const data = found ? found[1] : genericActivity(repoName || 'repository')
+  return {
+    language: data.language,
+    commits: data.commits.map((c) => ({ ...c })),
+    pulls: data.pulls.map((p) => ({ ...p })),
+    issues: data.issues.map((i) => ({ ...i, labels: [...(i.labels || [])] })),
+  }
+}

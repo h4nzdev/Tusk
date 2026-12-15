@@ -316,9 +316,7 @@
 .milestone__task-pill {
   border: 1px solid var(--separator); background: var(--surface-2); color: var(--text);
   border-radius: var(--r-pill); padding: 3px 9px; font-size: 11.5px; font-weight: 550;
-  cursor: pointer; transition: border-color 0.14s, background-color 0.14s;
 }
-.milestone__task-pill:hover { border-color: var(--blue); color: var(--blue); }
 .milestone__task-pill.is-done { text-decoration: line-through; color: var(--text-tertiary); }
 .milestone__btns { display: inline-flex; align-items: center; gap: 5px; }
 .milestone__remove {
@@ -327,6 +325,14 @@
   display: grid; place-items: center; cursor: pointer;
 }
 .milestone__remove:hover { background: var(--red-soft); color: var(--red); }
+.milestone-bulk {
+  display: flex; flex-direction: column; gap: 8px;
+  margin-top: 10px; padding: 10px 12px;
+  background: var(--surface-2); border: 1px solid var(--separator); border-radius: 10px;
+}
+.milestone-bulk__label { font-size: 11.5px; font-weight: 600; color: var(--text-secondary); }
+.milestone-bulk__input { min-height: 72px; resize: vertical; font-size: 13px; }
+.milestone-bulk__actions { display: flex; justify-content: flex-end; gap: 8px; }
 .milestone-add { display: flex; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--separator); }
 .milestone-add--modal { margin-top: 0; padding-top: 0; border-top: 0; }
 .milestone-add .input { flex: 1; min-height: 34px; padding: 6px 11px; font-size: 13px; }
@@ -540,6 +546,24 @@
 .editor-block { display: flex; flex-direction: column; gap: 6px; }
 .editor-block__label { font-size: 12px; font-weight: 630; color: var(--text); display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .editor-block__hint { font-size: 11.5px; font-weight: 400; color: var(--text-tertiary); }
+.editor-suggest {
+  margin-top: 8px; padding: 10px 12px;
+  background: var(--blue-soft, rgba(31, 79, 214, 0.06));
+  border: 1px solid rgba(31, 79, 214, 0.18);
+  border-radius: 10px;
+}
+.editor-suggest__title { font-size: 12px; font-weight: 650; color: var(--text); }
+.editor-suggest__hint { margin-top: 2px; font-size: 11.5px; color: var(--text-tertiary); }
+.editor-suggest__list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.editor-suggest__item {
+  display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid var(--border); background: var(--surface);
+  color: var(--text); border-radius: var(--r-pill);
+  padding: 5px 10px; font-size: 11.5px; font-weight: 560; cursor: pointer;
+}
+.editor-suggest__item:hover { border-color: var(--blue); color: var(--blue); }
+.editor-suggest__item--all { background: transparent; color: var(--text-secondary); }
+.editor-suggest__plus { font-weight: 700; color: var(--blue); line-height: 1; }
 .editor-textarea {
   width: 100%; border: 1px solid transparent; background: var(--surface-2);
   border-radius: 11px; padding: 10px 12px; resize: vertical;
@@ -607,6 +631,15 @@
 .demo-banner--top { margin: 0; }
 .gh-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .gh-toolbar__right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+.gh-toolbar--inner { padding: 14px 16px; border-bottom: 1px solid var(--separator); }
+.gh-latest { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.gh-latest__item { display: flex; gap: 10px; align-items: flex-start; }
+.gh-latest__dot { width: 8px; height: 8px; margin-top: 6px; border-radius: 999px; background: var(--blue); flex-shrink: 0; box-shadow: 0 0 0 4px var(--blue-soft); }
+.gh-latest__body { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.gh-latest__msg { font-size: 12.5px; color: var(--text); line-height: 1.4; }
+.gh-latest__meta { font-size: 11px; color: var(--text-tertiary); line-height: 1.4; }
+
 .gh-select {
   appearance: none; -webkit-appearance: none; height: 34px;
   padding: 6px 28px 6px 10px; border-radius: 9px;
@@ -1015,12 +1048,22 @@
 .client-stat__value { font-family: var(--font-display); font-size: 20px; font-weight: 650; letter-spacing: -0.025em; }
 .client-stat__label { font-size: 11px; color: var(--text-tertiary); font-weight: 540; }
 .client-milestones { display: flex; flex-direction: column; }
-.client-milestones li { display: flex; align-items: center; gap: 9px; padding: 8px 2px; font-size: 12.8px; color: var(--text-tertiary); }
-.client-milestones li + li { border-top: 1px solid var(--separator); }
-.client-milestones svg { color: var(--separator-strong); flex-shrink: 0; }
-.client-milestones li.is-done { color: var(--text); }
-.client-milestones li.is-done svg { color: var(--green); }
-.client-milestones .muted { margin-left: auto; font-size: 11.5px; }
+.client-milestone { padding: 10px 2px; font-size: 12.8px; color: var(--text-tertiary); }
+.client-milestone + .client-milestone { border-top: 1px solid var(--separator); }
+.client-milestone__head { display: flex; align-items: center; gap: 9px; }
+.client-milestone__head svg { color: var(--separator-strong); flex-shrink: 0; }
+.client-milestone.is-done .client-milestone__head { color: var(--text); }
+.client-milestone.is-done .client-milestone__head svg { color: var(--green); }
+.client-milestone__label { font-weight: 580; color: var(--text); }
+.client-milestone__pct { margin-left: auto; font-size: 11.5px; white-space: nowrap; }
+.client-milestone__tasks { list-style: none; margin: 8px 0 0 23px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.client-milestone__task { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; color: var(--text-secondary); }
+.client-milestone__task-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--separator-strong); margin-top: 6px; flex-shrink: 0; }
+.client-milestone__task.is-done .client-milestone__task-dot { background: var(--green); }
+.client-milestone__task-title { flex: 1; min-width: 0; }
+.client-milestone__task.is-done .client-milestone__task-title { text-decoration: line-through; color: var(--text-tertiary); }
+.client-milestone__task-status { font-size: 11px; color: var(--text-tertiary); white-space: nowrap; }
+.client-milestone__empty { margin: 6px 0 0 23px; font-size: 11.5px; color: var(--text-tertiary); }
 .client-repo { display: flex; align-items: center; gap: 9px; font-size: 12.5px; font-weight: 600; padding-bottom: 10px; border-bottom: 1px solid var(--separator); }
 .client-repo .badge { margin-left: auto; }
 .client-activity { display: flex; flex-direction: column; }

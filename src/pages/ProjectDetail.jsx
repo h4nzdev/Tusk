@@ -45,13 +45,15 @@ const TABS = [
 ]
 
 export function ProjectDetail({ projectId, tab = 'overview' }) {
-  const { projects, tasks, updates, sharing, messages, updateTask, toggleMilestone, addMilestone, removeMilestone } = useApp()
+  const { projects, tasks, updates, sharing, messages, updateTask, toggleMilestone, addMilestone, removeMilestone, addTasksToMilestone, hasPaidPlan, toast } = useApp()
   const { navigate } = useRouter()
   const project = projects.find((item) => item.id === projectId)
   const [taskOpen, setTaskOpen] = useState(false)
   const [editing, setEditing] = useState(null)
   const [milestoneForTask, setMilestoneForTask] = useState('')
   const [newMilestone, setNewMilestone] = useState('')
+  const [bulkMilestoneId, setBulkMilestoneId] = useState('')
+  const [bulkText, setBulkText] = useState('')
 
   if (!project) {
     return (
@@ -108,9 +110,34 @@ export function ProjectDetail({ projectId, tab = 'overview' }) {
             </p>
           </div>
           <div className="project-head__actions">
-            <Button variant="secondary" icon={Share2} onClick={() => navigate(`/projects/${project.id}/sharing`)}>Share</Button>
-            <Button variant="secondary" icon={Plus} onClick={() => { setEditing(null); setTaskOpen(true) }}>Task</Button>
-            <Button variant="primary" icon={FileText} onClick={() => navigate(`/updates/new?project=${project.id}`)}>
+            <Button
+              variant="secondary"
+              icon={Share2}
+              onClick={() => {
+                if (!hasPaidPlan) { toast('Sharing is locked', 'error', 'Pay to share projects with your client.'); return }
+                navigate(`/projects/${project.id}/sharing`)
+              }}
+            >
+              Share
+            </Button>
+            <Button
+              variant="secondary"
+              icon={Plus}
+              onClick={() => {
+                if (!hasPaidPlan) { toast('Tasks are locked', 'error', 'Pay to use tasks and other features.'); return }
+                setEditing(null); setTaskOpen(true)
+              }}
+            >
+              Task
+            </Button>
+            <Button
+              variant="primary"
+              icon={FileText}
+              onClick={() => {
+                if (!hasPaidPlan) { toast('Updates are locked', 'error', 'Pay to write and share updates.'); return }
+                navigate(`/updates/new?project=${project.id}`)
+              }}
+            >
               New update
             </Button>
           </div>
@@ -202,6 +229,8 @@ export function ProjectDetail({ projectId, tab = 'overview' }) {
                         const linkedDone = linked.filter((t) => t.status === 'Completed').length
                         const isDone = Boolean(milestone.done)
                         const state = isDone ? 'done' : linked.length > 0 ? 'active' : 'todo'
+                        const milestonePercent = isDone ? 100 : linked.length ? Math.round((linkedDone / linked.length) * 100) : 0
+                        const addingBulk = bulkMilestoneId === milestone.id
                         return (
                           <li key={milestone.id} className={`milestone milestone--${state}`}>
                             <button
@@ -221,12 +250,26 @@ export function ProjectDetail({ projectId, tab = 'overview' }) {
                                     type="button"
                                     className="milestone__add-task"
                                     onClick={() => {
+                                      if (!hasPaidPlan) { toast('Tasks are locked', 'error', 'Pay to add tasks.'); return }
                                       setEditing(null)
                                       setMilestoneForTask(milestone.id)
                                       setTaskOpen(true)
                                     }}
                                   >
                                     <Plus size={12} aria-hidden="true" /> Task
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="milestone__add-task"
+                                    onClick={() => {
+                                      if (!hasPaidPlan) { toast('Tasks are locked', 'error', 'Pay to add tasks.'); return }
+                                      setBulkMilestoneId((current) => (current === milestone.id ? '' : milestone.id))
+                                      setBulkText('')
+                                    }}
+                                    aria-expanded={addingBulk}
+                                    aria-controls={`bulk-tasks-${milestone.id}`}
+                                  >
+                                    <ListChecks size={12} aria-hidden="true" /> Add tasks
                                   </button>
                                   <button
                                     type="button"
@@ -239,22 +282,58 @@ export function ProjectDetail({ projectId, tab = 'overview' }) {
                                 </div>
                               </div>
                               <span className="milestone__meta">
-                                {isDone ? 'Complete' : linked.length ? 'In progress' : 'Not started'}
+                                {milestonePercent}% · {isDone ? 'Complete' : linked.length ? 'In progress' : 'Not started'}
                                 {linked.length ? ` · ${linkedDone}/${linked.length} tasks done` : ' · No tasks yet'}
                               </span>
                               {linked.length > 0 ? (
                                 <div className="milestone__tasks">
                                   {linked.map((t) => (
-                                    <button
+                                    <span
                                       key={t.id}
-                                      type="button"
                                       className={`milestone__task-pill ${t.status === 'Completed' ? 'is-done' : ''}`}
-                                      onClick={() => openTask(t)}
+                                      title={t.status}
                                     >
                                       {t.title}
-                                    </button>
+                                    </span>
                                   ))}
                                 </div>
+                              ) : null}
+                              {addingBulk ? (
+                                <form
+                                  id={`bulk-tasks-${milestone.id}`}
+                                  className="milestone-bulk"
+                                  onSubmit={(event) => {
+                                    event.preventDefault()
+                                    const titles = bulkText
+                                      .split(/\r?\n/)
+                                      .map((line) => line.trim())
+                                      .filter(Boolean)
+                                    if (titles.length === 0) return
+                                    addTasksToMilestone({ projectId: project.id, milestoneId: milestone.id, titles })
+                                    setBulkText('')
+                                    setBulkMilestoneId('')
+                                  }}
+                                >
+                                  <label className="milestone-bulk__label" htmlFor={`bulk-input-${milestone.id}`}>
+                                    Add tasks to this milestone (one per line)
+                                  </label>
+                                  <textarea
+                                    id={`bulk-input-${milestone.id}`}
+                                    className="input input--textarea milestone-bulk__input"
+                                    rows={3}
+                                    value={bulkText}
+                                    onChange={(event) => setBulkText(event.target.value)}
+                                    placeholder={'Design homepage\nBuild API\nWrite tests'}
+                                  />
+                                  <div className="milestone-bulk__actions">
+                                    <Button variant="secondary" size="sm" type="button" onClick={() => { setBulkMilestoneId(''); setBulkText('') }}>
+                                      Cancel
+                                    </Button>
+                                    <Button variant="primary" size="sm" type="submit" icon={Plus} disabled={!bulkText.trim()}>
+                                      Add tasks
+                                    </Button>
+                                  </div>
+                                </form>
                               ) : null}
                             </div>
                           </li>

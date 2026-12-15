@@ -157,13 +157,33 @@ export function ClientView({ projectId }) {
                 <Progress value={project.progress} tone="blue" label="Overall delivery progress" />
                 {(project.milestones?.length || 0) > 0 ? (
                   <ul className="client-milestones">
-                    {project.milestones.map((m) => (
-                      <li key={m.id} className={m.done ? 'is-done' : ''}>
-                        <CheckCircle2 size={14} aria-hidden="true" />
-                        <span>{m.label}</span>
-                        <span className="muted">{m.done ? 'Complete' : 'In progress'}</span>
-                      </li>
-                    ))}
+                    {project.milestones.map((m) => {
+                      const linked = tasksForProject(tasks, project.id).filter((t) => t.milestoneId === m.id)
+                      const linkedDone = linked.filter((t) => t.status === 'Completed').length
+                      const milestonePercent = m.done ? 100 : linked.length ? Math.round((linkedDone / linked.length) * 100) : 0
+                      return (
+                        <li key={m.id} className={`client-milestone ${m.done ? 'is-done' : ''}`}>
+                          <div className="client-milestone__head">
+                            <CheckCircle2 size={14} aria-hidden="true" />
+                            <span className="client-milestone__label">{m.label}</span>
+                            <span className="muted client-milestone__pct">{milestonePercent}% · {m.done ? 'Complete' : linked.length ? 'In progress' : 'Not started'}</span>
+                          </div>
+                          {linked.length > 0 ? (
+                            <ul className="client-milestone__tasks" aria-label={`Tasks for ${m.label}`}>
+                              {linked.map((t) => (
+                                <li key={t.id} className={`client-milestone__task ${t.status === 'Completed' ? 'is-done' : ''}`}>
+                                  <span className="client-milestone__task-dot" aria-hidden="true" />
+                                  <span className="client-milestone__task-title">{t.title}</span>
+                                  <span className="client-milestone__task-status">{t.status}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <p className="client-milestone__empty">No tasks added yet.</p>
+                          )}
+                        </li>
+                      )
+                    })}
                   </ul>
                 ) : (
                   <p className="muted" style={{ fontSize: 12.5 }}>No milestones added yet.</p>

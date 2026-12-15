@@ -166,8 +166,9 @@ function generateMilestones(name, desc, category = '') {
 }
 
 export function Projects() {
-  const { projects, tasks, createProject, toast } = useApp()
+  const { projects, tasks, createProject, toast, hasPaidPlan } = useApp()
   const { navigate } = useRouter()
+  const freeLimitReached = !hasPaidPlan && projects.length >= 1
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('All')
   const [sort, setSort] = useState('recent')
@@ -297,6 +298,7 @@ export function Projects() {
     const extra = milestoneDraft.trim()
     const payload = extra ? { ...form, milestones: [...form.milestones, extra] } : form
     const project = createProject(payload)
+    if (!project) return
     setModalOpen(false)
     setForm({ name: '', client: '', category: 'Web app', logo: '', description: '', repo: '', dueDate: '', milestones: [] })
     setMilestoneDraft('')
@@ -313,9 +315,26 @@ export function Projects() {
           <p className="page-head__desc">
             Every client engagement, its repository state and what the client can see.
           </p>
+          {freeLimitReached ? (
+            <p className="muted" style={{ marginTop: 8, fontSize: 12.5 }}>
+              Free plan: you can keep 1 project. Pay to add more projects and unlock sharing.
+            </p>
+          ) : null}
         </div>
         <div className="page-head__actions">
-          <Button variant="primary" icon={Plus} onClick={() => setModalOpen(true)}>New project</Button>
+          <Button
+            variant="primary"
+            icon={Plus}
+            onClick={() => {
+              if (freeLimitReached) {
+                toast('Free plan limit', 'error', 'You can add only 1 project for free. Pay to add more.')
+                return
+              }
+              setModalOpen(true)
+            }}
+          >
+            New project
+          </Button>
         </div>
       </header>
 
@@ -378,7 +397,13 @@ export function Projects() {
                 project={project}
                 tasks={tasks}
                 onOpen={open}
-                onShare={(id) => navigate(`/projects/${id}/sharing`)}
+                onShare={(id) => {
+                  if (!hasPaidPlan) {
+                    toast('Sharing is locked', 'error', 'Pay to share projects with your client.')
+                    return
+                  }
+                  navigate(`/projects/${id}/sharing`)
+                }}
               />
             ))}
           </motion.div>

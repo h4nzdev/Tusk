@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import {
   Bell,
+  Bug,
   Check,
   KeyRound,
   Laptop,
@@ -29,9 +30,24 @@ export function Settings() {
     projects,
     toast,
     logout,
+    submitBugReport,
+    hasPaidPlan,
   } = useApp()
   const { navigate } = useRouter()
   const [form, setForm] = useState(profile)
+  const [bugSubject, setBugSubject] = useState('')
+  const [bugDetails, setBugDetails] = useState('')
+
+  const sendBugReport = (event) => {
+    event.preventDefault()
+    const result = submitBugReport({ subject: bugSubject, details: bugDetails })
+    if (result?.error) {
+      toast(result.error, 'error')
+      return
+    }
+    setBugSubject('')
+    setBugDetails('')
+  }
 
   const saveProfile = (event) => {
     event.preventDefault()
@@ -60,6 +76,23 @@ export function Settings() {
 
       <div className="settings-layout">
         <div className="settings-main">
+          <section className="card">
+            <div className="settings-head">
+              <span className="settings-head__icon"><Check size={17} aria-hidden="true" /></span>
+              <div>
+                <h2 className="card__title">Plan status</h2>
+                <p className="card__desc">Your payment status for this account.</p>
+              </div>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 12, flexWrap: 'wrap' }}>
+              {hasPaidPlan ? <Badge tone="green" dot>Paid</Badge> : <Badge tone="orange" dot>Not paid</Badge>}
+              <span className="muted" style={{ fontSize: 12.5 }}>
+                {hasPaidPlan ? 'Tusk Complete is active on this account.' : 'Pay to use the full app. You can still use Settings.'}
+              </span>
+              {!hasPaidPlan ? <Button variant="primary" size="sm" onClick={() => navigate('/upgrade')}>Pay now</Button> : null}
+            </div>
+          </section>
+
           <section className="card">
             <div className="settings-head">
               <span className="settings-head__icon"><UserRound size={17} aria-hidden="true" /></span>
@@ -98,11 +131,11 @@ export function Settings() {
                   />
                 </Field>
                 <Field label="Role" htmlFor="profile-role">
-                  <input
+                  <Select
                     id="profile-role"
-                    className="input"
                     value={form.role}
-                    onChange={(event) => setForm({ ...form, role: event.target.value })}
+                    onChange={(value) => setForm({ ...form, role: value })}
+                    options={['Developer', 'Designer', 'Project Manager', 'Product Manager', 'Founder', 'Freelancer', 'Other']}
                   />
                 </Field>
                 <Field label="Location" htmlFor="profile-location">
@@ -164,6 +197,40 @@ export function Settings() {
                 description="Collapse navigation to icons. Use the chevron in the sidebar to toggle."
               />
             </div>
+          </section>
+
+          <section className="card">
+            <div className="settings-head">
+              <span className="settings-head__icon"><Bug size={17} aria-hidden="true" /></span>
+              <div>
+                <h2 className="card__title">Report a bug</h2>
+                <p className="card__desc">Tell us what went wrong. The developer sees your report in the Admin Panel.</p>
+              </div>
+            </div>
+            <form className="form" onSubmit={sendBugReport}>
+              <Field label="Subject" htmlFor="bug-subject" required>
+                <input
+                  id="bug-subject"
+                  className="input"
+                  value={bugSubject}
+                  onChange={(event) => setBugSubject(event.target.value)}
+                  placeholder="Example: Tasks page does not load"
+                />
+              </Field>
+              <Field label="Details" htmlFor="bug-details" hint="Write what you did and what happened." required>
+                <textarea
+                  id="bug-details"
+                  className="input input--textarea"
+                  rows="4"
+                  value={bugDetails}
+                  onChange={(event) => setBugDetails(event.target.value)}
+                  placeholder="I open the Tasks page and it stays blank. I tried to refresh the page."
+                />
+              </Field>
+              <div className="settings-actions">
+                <Button variant="primary" type="submit" icon={Bug}>Send report</Button>
+              </div>
+            </form>
           </section>
 
           <section className="card">

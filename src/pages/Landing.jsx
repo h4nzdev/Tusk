@@ -255,7 +255,7 @@ const VISION_WORDS = [
 
 export function Landing() {
   const { navigate } = useRouter()
-  const { isAuthenticated } = useApp()
+  const { isAuthenticated, session, profile, allPurchases, purchasePlan, toast } = useApp()
   const [active, setActive] = useState({ index: 0, dir: 1 })
   const activeIndex = active.index
   const stepRefs = useRef([])
@@ -303,6 +303,19 @@ export function Landing() {
   }, [])
 
   const goApp = () => navigate(isAuthenticated ? '/overview' : '/auth')
+  const myEmail = String(session?.email || profile?.email || '').toLowerCase()
+  const alreadyOwned = isAuthenticated && allPurchases.some((p) => String(p.email).toLowerCase() === myEmail && p.status === 'paid')
+  const buyNow = () => {
+    if (!isAuthenticated) { navigate('/auth'); return }
+    let method = 'GCash'
+    try {
+      const raw = localStorage.getItem('tusk-paymongo-config')
+      const cfg = raw ? JSON.parse(raw) : null
+      if (cfg?.enabled) method = cfg.mode === 'live' ? 'PayMongo (live)' : 'PayMongo (test)'
+    } catch { /* ignore */ }
+    const result = purchasePlan({ method })
+    if (result?.error) toast(result.error, 'error')
+  }
   const scrollToStory = () => {
     document.getElementById('tusk-story')?.scrollIntoView({ behavior: 'smooth' })
   }
@@ -617,8 +630,8 @@ export function Landing() {
               ))}
             </ul>
             <div className="land-price__foot">
-              <button type="button" className="btn btn--primary land-hero__btn" onClick={goApp}>
-                {isAuthenticated ? 'Open workspace' : 'Get Tusk for ₱99'}
+              <button type="button" className="btn btn--primary land-hero__btn" onClick={alreadyOwned ? goApp : buyNow}>
+                {!isAuthenticated ? 'Get Tusk for ₱99' : alreadyOwned ? 'You own Tusk Complete · Open workspace' : 'Buy Tusk Complete · ₱99'}
                 <ArrowRight size={16} aria-hidden="true" />
               </button>
               <span className="land-price__note">Instant access · Demo workspace available free</span>
@@ -642,6 +655,7 @@ export function Landing() {
       <footer className="land-footer">
         <Brand />
         <span>Tusk · Developer-first project clarity &amp; client updates</span>
+        <button type="button" className="land-footer__admin" onClick={() => navigate('/admin')}>Admin</button>
       </footer>
     </div>
   )
