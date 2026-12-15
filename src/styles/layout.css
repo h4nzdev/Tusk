@@ -1134,3 +1134,18 @@
     justify-content: space-between;
   }
 }
+
+/* ---------- Smooth sidebar open/close ---------- */
+.shell { transition: grid-template-columns 0.42s var(--ease-in-out, cubic-bezier(0.65, 0, 0.35, 1)); }
+.sidebar { transition: width 0.42s cubic-bezier(0.65, 0, 0.35, 1), background-color 0.2s ease; }
+.sidebar__top, .sidebar__group, .sidebar__footer, .nav-item { transition: padding 0.34s ease, margin 0.34s ease, gap 0.34s ease, justify-content 0.1s linear; }
+.sidebar__group-label, .sidebar__rule { transition: opacity 0.28s ease 0.06s, margin 0.34s ease, padding 0.34s ease, transform 0.34s ease; }
+.nav-item__label, .nav-item__count, .brand__word, .sidebar__workspace, .sidebar__workspace-text, .sidebar__plan { transition: opacity 0.26s ease 0.05s, transform 0.34s ease; will-change: opacity; }
+.sidebar__collapse svg { transition: transform 0.34s ease; }
+.shell--collapsed .sidebar__collapse svg { transform: rotate(-90deg); }
+.shell:not(.shell--collapsed) .sidebar__collapse svg { transform: rotate(0deg); }
+@media (prefers-reduced-motion: reduce) { .shell, .sidebar, .sidebar__top, .sidebar__group, .sidebar__footer, .nav-item, .nav-item__label, .nav-item__count, .brand__word, .sidebar__workspace, .sidebar__collapse svg { transition-duration: 0.001ms !important; } }
+
+/* Main logo image */
+.brand__mark { background: transparent; box-shadow: none; overflow: visible; }
+.brand__logo { width: 34px; height: 34px; object-fit: contain; display: block; }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { AppProvider, useApp } from './state/store'
 import { useRouter } from './lib/router'
@@ -7,6 +7,8 @@ import { Topbar } from './components/Topbar'
 import { CommandPalette } from './components/CommandPalette'
 import { ToastStack, EmptyState } from './components/ui'
 import { AuthScreen } from './components/AuthScreen'
+import { SplashScreen } from './components/SplashScreen'
+import { MascotTour, TOUR_KEY } from './components/MascotTour'
 import { Overview } from './pages/Overview'
 import { Projects } from './pages/Projects'
 import { ProjectDetail } from './pages/ProjectDetail'
@@ -39,11 +41,58 @@ function useMediaQuery(query) {
 
 function Workspace() {
   const { path, segments, query, navigate } = useRouter()
-  const { preferences, setPreferences, toasts, dismissToast, isAuthenticated } = useApp()
+  const { preferences, setPreferences, toasts, dismissToast, isAuthenticated, profile } = useApp()
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [splash, setSplash] = useState(false)
+  const [tour, setTour] = useState(false)
+  const wasAuthenticated = useRef(false)
+  const splashShown = useRef(false)
+  const tourCheckedFor = useRef('')
   const isMobile = useMediaQuery('(max-width: 900px)')
   const collapsed = preferences.compactSidebar
+
+  // Splash: once on first load (not on client share views), and again right after sign-in.
+  useEffect(() => {
+    const isClient = segments[0] === 'client'
+    if (!splashShown.current && !isClient) {
+      splashShown.current = true
+      setSplash(true)
+    }
+    if (isAuthenticated && !wasAuthenticated.current) {
+      wasAuthenticated.current = true
+      if (!isClient) setSplash(true)
+    } else if (!isAuthenticated) {
+      wasAuthenticated.current = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAuthenticated, segments[0]])
+
+  // Splash auto-hide (and tour starts right after it).
+  useEffect(() => {
+    if (!splash) return undefined
+    const t = setTimeout(() => setSplash(false), 1900)
+    return () => clearTimeout(t)
+  }, [splash])
+
+  // Mascot tour: first user only (per account), after splash.
+  useEffect(() => {
+    if (splash) return undefined
+    if (!isAuthenticated || !profile?.email) return undefined
+    const key = `${TOUR_KEY}:${profile.email.toLowerCase()}`
+    if (tourCheckedFor.current === key) return undefined
+    let done = false
+    try { done = localStorage.getItem(key) === '1' } catch { done = false }
+    if (done) {
+      tourCheckedFor.current = key
+      return undefined
+    }
+    const t = setTimeout(() => {
+      tourCheckedFor.current = key
+      setTour(true)
+    }, 350)
+    return () => clearTimeout(t)
+  }, [splash, isAuthenticated, profile?.email])
 
   useEffect(() => {
     const onKey = (event) => {
@@ -69,6 +118,7 @@ function Workspace() {
       <>
         <AuthScreen />
         <ToastStack toasts={toasts} onDismiss={dismissToast} />
+        <AnimatePresence>{splash ? <SplashScreen onDone={() => setSplash(false)} /> : null}</AnimatePresence>
       </>
     )
   }
@@ -121,6 +171,7 @@ function Workspace() {
       <>
         <AuthScreen />
         <ToastStack toasts={toasts} onDismiss={dismissToast} />
+        <AnimatePresence>{splash ? <SplashScreen onDone={() => setSplash(false)} /> : null}</AnimatePresence>
       </>
     )
   }
@@ -167,6 +218,8 @@ function Workspace() {
       />
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} navigate={navigate} />
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
+      <AnimatePresence>{tour ? <MascotTour email={profile?.email || ''} onFinish={() => setTour(false)} /> : null}</AnimatePresence>
+      <AnimatePresence>{splash ? <SplashScreen onDone={() => setSplash(false)} /> : null}</AnimatePresence>
     </div>
   )
 }

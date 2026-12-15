@@ -156,7 +156,8 @@ export function AppProvider({ children }) {
   }, [])
 
   const register = useCallback(
-    ({ name, email, password }) => {
+    ({ name, email, password, agreed }) => {
+      if (!agreed) return { error: 'Please read and agree to the Terms and Privacy Policy first.' }
       const cleanName = name.trim()
       const cleanEmail = normalizeEmail(email)
       if (!cleanName) return { error: 'Enter your name.' }
@@ -206,6 +207,45 @@ export function AppProvider({ children }) {
       if (account.password !== password) return { error: 'Incorrect password. Try again.' }
       persistSession(account)
       toast('Welcome back', 'success', account.profile.name)
+      return { account }
+    },
+    [persistSession, toast],
+  )
+
+  const socialLogin = useCallback(
+    (provider) => {
+      if (provider !== 'google') return { error: 'Use Google or email to sign in.' }
+      const identity = { name: 'Hanz Christian Angelo G', email: 'hanzhmagbal@gmail.com' }
+      const accounts = readJSON(ACCOUNTS_KEY, [])
+      let account = accounts.find((item) => normalizeEmail(item.email) === identity.email)
+      if (!account) {
+        account = {
+          email: identity.email,
+          password: '',
+          social: provider,
+          createdAt: new Date().toISOString(),
+          profile: {
+            name: identity.name,
+            email: identity.email,
+            role: 'Developer',
+            location: '',
+            timezone: 'Europe/Lisbon · GMT+0',
+          },
+          preferences: {
+            compactSidebar: false,
+            weekStartsMonday: true,
+            emailDigest: true,
+            taskAlerts: true,
+            clientUpdates: true,
+            weeklySummary: false,
+          },
+          theme: 'system',
+        }
+        writeJSON(ACCOUNTS_KEY, [...accounts, account])
+      }
+      if (!readJSON(workspaceKey(identity.email), null)) writeJSON(workspaceKey(identity.email), emptyWorkspace())
+      persistSession(account)
+      toast('Signed in with Google (mock)', 'success', account.profile.name)
       return { account }
     },
     [persistSession, toast],
@@ -382,6 +422,7 @@ export function AppProvider({ children }) {
       isAuthenticated: Boolean(session?.email && profile),
       register,
       login,
+      socialLogin,
       logout,
       projects,
       tasks,
@@ -412,6 +453,7 @@ export function AppProvider({ children }) {
       profile,
       register,
       login,
+      socialLogin,
       logout,
       projects,
       tasks,

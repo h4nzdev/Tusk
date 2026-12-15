@@ -1319,3 +1319,40 @@
     align-self: flex-start;
   }
 }
+
+/* ---------- Dashboard consistency (LARPR navy/white) ---------- */
+.page { gap: 20px; }
+.page-head { align-items: flex-start; }
+.page-title { font-size: clamp(26px, 3vw, 34px); font-weight: 700; }
+.page-head__desc { font-size: 13px; }
+.btn { border-radius: 12px; }
+.btn--md { min-height: 38px; padding: 8px 16px; }
+.btn--sm { border-radius: 9px; }
+.btn--primary { border-radius: var(--r-pill); }
+.btn--secondary { border-radius: var(--r-pill); }
+.card { border-radius: 22px; padding: 20px; box-shadow: var(--shadow-sm); }
+.card--flush { padding: 18px 20px; }
+.empty { border-radius: 22px; padding: 44px 24px; }
+.empty__icon { width: 52px; height: 52px; border-radius: 16px; background: var(--blue-soft); color: var(--blue); border-color: transparent; }
+.empty__title { font-size: 16px; font-weight: 680; }
+.empty__desc { font-size: 13px; }
+.segmented { border-radius: var(--r-pill); padding: 3px; }
+.segmented__item { border-radius: var(--r-pill); padding: 6px 14px; }
+.segmented__thumb { border-radius: var(--r-pill); background: var(--brand); border-color: var(--brand); }
+.segmented__item.is-active { color: #fff; }
+:root[data-theme="dark"] .segmented__item.is-active { color: #fff; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .segmented__item.is-active { color: #fff; } }
+
+/* Splash screen */
+.splash {
+  position: fixed; inset: 0; z-index: 300;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+  background: var(--bg); color: var(--text); cursor: pointer;
+  padding: 24px; text-align: center;
+}
+.splash__logo { width: 104px; height: 104px; object-fit: contain; }
+.splash__title { font-family: var(--font-display); font-size: clamp(26px, 4vw, 36px); font-weight: 720; letter-spacing: -0.03em; }
+.splash__sub { font-size: 15px; color: var(--text-secondary); max-width: 42ch; line-height: 1.55; }
+.splash__bar { width: 180px; height: 5px; border-radius: 999px; background: var(--surface-3); overflow: hidden; margin-top: 10px; }
+.splash__bar-fill { display: block; height: 100%; width: 100%; background: var(--blue); border-radius: 999px; transform-origin: left; }
+.splash__hint { font-size: 12px; color: var(--text-tertiary); margin-top: 6px; }

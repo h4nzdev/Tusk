@@ -264,7 +264,7 @@ export function GithubActivity({ projectId = null, embedded = false }) {
               transition={{ duration: 0.18 }}
             >
               {current.length === 0 ? (
-                <EmptyState icon={Search} title="Nothing matches that search" description="Try a different term." compact />
+                <EmptyState icon={Search} title={term ? 'Nothing matches that search' : tab === 'commits' ? 'No commits yet' : tab === 'pulls' ? 'No pull requests yet' : 'No issues yet'} description={term ? 'Try a different term.' : 'When work lands on this repository, it will show here. For now this is sample data.'} compact />
               ) : tab === 'commits' ? (
                 <CommitList items={commits} />
               ) : tab === 'pulls' ? (

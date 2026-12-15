@@ -17,29 +17,32 @@ export function Brand({ compact = false }) {
   return (
     <span className={`brand ${compact ? 'brand--compact' : ''}`}>
       <span className="brand__mark" aria-hidden="true">
-        <svg viewBox="0 0 28 28" width="28" height="28" fill="none">
-          <path
-            d="M7.4 4.6c2.4 1.2 3.6 3.6 3.6 6.2 0 3.1-2 5.2-2 8.1 0 2.4 1.5 4.1 3.5 4.5"
-            stroke="currentColor"
-            strokeWidth="2.6"
-            strokeLinecap="round"
-          />
-          <path
-            d="M16.6 3.9c2.1 1.4 3.1 3.7 3.1 6.2 0 3.4-2.4 5.3-2.4 8.4 0 2.6 1.4 4.4 3.6 5.1"
-            stroke="currentColor"
-            strokeWidth="2.6"
-            strokeLinecap="round"
-            opacity="0.55"
-          />
-        </svg>
+        <img src="/logo-256.webp" alt="" className="brand__logo" width="34" height="34" />
       </span>
-      {compact ? null : (
-        <span className="brand__word">
-          Tusk
-          <span className="brand__dot" aria-hidden="true" />
-        </span>
-      )}
+      <motion.span
+        className="brand__word"
+        initial={false}
+        animate={{ opacity: compact ? 0 : 1, width: compact ? 0 : 'auto' }}
+        transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
+        style={{ overflow: 'hidden', whiteSpace: 'nowrap' }}
+      >
+        Tusk<span className="brand__dot" aria-hidden="true" />
+      </motion.span>
     </span>
+  )
+}
+
+function FadeLabel({ show, children, className = '' }) {
+  return (
+    <motion.span
+      className={className}
+      initial={false}
+      animate={{ opacity: show ? 1 : 0, x: show ? 0 : -4 }}
+      transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+      aria-hidden={!show}
+    >
+      {children}
+    </motion.span>
   )
 }
 
@@ -84,6 +87,7 @@ function NavList({ path, navigate, collapsed, onNavigate, openTaskCount }) {
               <button
                 type="button"
                 className={`nav-item ${active ? 'is-active' : ''}`}
+                data-tour={item.to === '/projects' ? 'sidebar-projects' : item.to === '/tasks' ? 'sidebar-tasks' : undefined}
                 onClick={() => {
                   navigate(item.to)
                   onNavigate?.()
@@ -99,7 +103,7 @@ function NavList({ path, navigate, collapsed, onNavigate, openTaskCount }) {
                   />
                 ) : null}
                 <item.icon size={17} strokeWidth={2} aria-hidden="true" className="nav-item__icon" />
-                {collapsed ? null : <span className="nav-item__label">{item.label}</span>}
+                <FadeLabel show={!collapsed} className="nav-item__label">{item.label}</FadeLabel>
                 {!collapsed && item.to === '/tasks' && openTaskCount > 0 ? <span className="nav-item__count">{openTaskCount}</span> : null}
               </button>
             </li>
@@ -148,18 +152,23 @@ export function Sidebar({ collapsed, onToggle, path, navigate }) {
             <motion.span layoutId="nav-active" className="nav-item__bg" transition={{ type: 'spring', stiffness: 420, damping: 36 }} />
           ) : null}
           <Settings size={17} strokeWidth={2} aria-hidden="true" className="nav-item__icon" />
-          {collapsed ? null : <span className="nav-item__label">Settings</span>}
+          <FadeLabel show={!collapsed} className="nav-item__label">Settings</FadeLabel>
         </button>
-        {collapsed ? null : (
-          <div className="sidebar__workspace">
-            <span className="sidebar__workspace-avatar">{workspaceInitials}</span>
-            <span className="sidebar__workspace-text">
-              <span className="sidebar__workspace-name">{profile?.name ?? 'Your workspace'}</span>
-              <span className="sidebar__workspace-meta">Solo workspace</span>
-            </span>
-            <span className="sidebar__plan">Free</span>
-          </div>
-        )}
+        <motion.div
+          className="sidebar__workspace"
+          initial={false}
+          animate={{ opacity: collapsed ? 0 : 1, height: collapsed ? 0 : 'auto', marginTop: collapsed ? 0 : 0 }}
+          transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
+          style={{ overflow: 'hidden' }}
+          aria-hidden={collapsed}
+        >
+          <span className="sidebar__workspace-avatar">{workspaceInitials}</span>
+          <span className="sidebar__workspace-text">
+            <span className="sidebar__workspace-name">{profile?.name ?? 'Your workspace'}</span>
+            <span className="sidebar__workspace-meta">Solo workspace</span>
+          </span>
+          <span className="sidebar__plan">Free</span>
+        </motion.div>
       </div>
     </aside>
   )

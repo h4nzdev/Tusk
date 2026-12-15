@@ -13,7 +13,7 @@ export function Sharing() {
     query.project && projects.some((project) => project.id === query.project) ? query.project : (projects[0]?.id ?? ''),
   )
 
-  if (projects.length===0) return (<div className="page"><EmptyState icon={Share2} title="No projects to share" description="Create a project first, then you can share a client preview link." action={<Button variant="primary" onClick={() => navigate('/projects')}>Create a project</Button>} /></div>)
+  if (projects.length===0) return (<div className="page"><header className="page-head"><div className="page-head__text"><p className="eyebrow">Client access</p><h1 className="page-title">Shared Access</h1><p className="page-head__desc">Read-only progress links for clients. Links are mock previews; access control ships with the backend.</p></div><div className="page-head__actions"><DemoTag>Frontend-only</DemoTag></div></header><EmptyState icon={Share2} title="No projects to share" description="Create a project first, then you can share a client preview link." action={<Button variant="primary" onClick={() => navigate('/projects')}>Create a project</Button>} /></div>)
   return (
     <div className="page">
       <header className="page-head">

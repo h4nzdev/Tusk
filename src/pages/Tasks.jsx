@@ -141,7 +141,7 @@ export function Tasks() {
           <p className="eyebrow">Delivery</p>
           <h1 className="page-title">Tasks</h1>
           <p className="page-head__desc">
-            {tasks.length} tasks in this workspace. Changes are saved in this browser.
+            {tasks.length} {tasks.length === 1 ? 'task' : 'tasks'} in this workspace. Changes are saved in this browser.
           </p>
         </div>
         <div className="page-head__actions">
