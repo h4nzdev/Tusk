@@ -27,8 +27,16 @@ function workspaceKey(email) {
   return `tusk-workspace:${String(email || '').toLowerCase()}`
 }
 
+export const DEFAULT_MILESTONES = [
+  { id: 'ms-discovery', label: 'Discovery & scope', done: false },
+  { id: 'ms-design', label: 'Design system', done: false },
+  { id: 'ms-build', label: 'Core build', done: false },
+  { id: 'ms-qa', label: 'QA & accessibility', done: false },
+  { id: 'ms-launch', label: 'Launch', done: false },
+]
+
 function emptyWorkspace() {
-  return { projects: [], tasks: [], updates: [], sharing: {}, notifications: [] }
+  return { projects: [], tasks: [], updates: [], sharing: {}, notifications: [], messages: [] }
 }
 
 function normalizeEmail(email) {
@@ -42,6 +50,7 @@ export function AppProvider({ children }) {
   const [updates, setUpdates] = useState([])
   const [sharing, setSharing] = useState({})
   const [notifications, setNotifications] = useState([])
+  const [messages, setMessages] = useState([])
   const [toasts, setToasts] = useState([])
   const [theme, setThemeState] = useState(() => {
     try {
@@ -101,6 +110,7 @@ export function AppProvider({ children }) {
     setUpdates(Array.isArray(data.updates) ? data.updates : [])
     setSharing(data.sharing && typeof data.sharing === 'object' ? data.sharing : {})
     setNotifications(Array.isArray(data.notifications) ? data.notifications : [])
+    setMessages(Array.isArray(data.messages) ? data.messages : [])
     if (savedProfile) {
       setProfile(savedProfile.profile ?? null)
       if (savedProfile.preferences) setPreferences(savedProfile.preferences)
@@ -118,6 +128,7 @@ export function AppProvider({ children }) {
       setUpdates([])
       setSharing({})
       setNotifications([])
+      setMessages([])
       return
     }
     const accounts = readJSON(ACCOUNTS_KEY, [])
@@ -133,8 +144,22 @@ export function AppProvider({ children }) {
 
   useEffect(() => {
     if (!session?.email || hydratedFor.current !== normalizeEmail(session.email)) return
-    writeJSON(workspaceKey(session.email), { projects, tasks, updates, sharing, notifications })
-  }, [projects, tasks, updates, sharing, notifications, session])
+    writeJSON(workspaceKey(session.email), { projects, tasks, updates, sharing, notifications, messages })
+  }, [projects, tasks, updates, sharing, notifications, messages, session])
+
+  useEffect(() => {
+    if (!session?.email) return undefined
+    const key = workspaceKey(session.email)
+    const onStorage = (event) => {
+      if (event.key !== key || !event.newValue) return
+      try {
+        const data = JSON.parse(event.newValue)
+        if (Array.isArray(data?.messages)) setMessages(data.messages)
+      } catch { /* ignore */ }
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [session?.email])
 
   useEffect(() => {
     if (!session?.email || !profile) return
@@ -310,6 +335,8 @@ export function AppProvider({ children }) {
         id,
         name: values.name.trim(),
         client: values.client.trim(),
+        category: values.category || 'Web app',
+        logo: values.logo || '',
         description: values.description.trim(),
         status: 'Planning',
         health: 'on-track',
@@ -324,6 +351,19 @@ export function AppProvider({ children }) {
         progress: 0,
         lastActivity: 'Just now',
         notes: '',
+        milestones: Array.isArray(values.milestones)
+          ? values.milestones
+              .map((item, idx) => {
+                const label = typeof item === 'string' ? item.trim() : String(item?.label || '').trim()
+                if (!label) return null
+                return {
+                  id: `ms-${Date.now()}-${idx}`,
+                  label,
+                  done: false,
+                }
+              })
+              .filter(Boolean)
+          : [],
       }
       setProjects((current) => [project, ...current])
       setSharing((current) => ({
@@ -416,6 +456,76 @@ export function AppProvider({ children }) {
     )
   }, [])
 
+  const toggleMilestone = useCallback((projectId, milestoneId) => {
+    setProjects((current) =>
+      current.map((project) => {
+        if (project.id !== projectId) return project
+        const list = Array.isArray(project.milestones) ? project.milestones : []
+        return {
+          ...project,
+          milestones: list.map((m) => (m.id === milestoneId ? { ...m, done: !m.done } : m)),
+        }
+      }),
+    )
+  }, [])
+
+  const addMilestone = useCallback((projectId, label) => {
+    const clean = String(label || '').trim()
+    if (!projectId || !clean) return null
+    const next = { id: `ms-${Date.now()}-${Math.random().toString(16).slice(2, 5)}`, label: clean, done: false }
+    setProjects((current) =>
+      current.map((project) => {
+        if (project.id !== projectId) return project
+        const list = Array.isArray(project.milestones) ? project.milestones : []
+        return { ...project, milestones: [...list, next] }
+      }),
+    )
+    toast('Milestone added', 'success', clean)
+    return next
+  }, [toast])
+
+  const removeMilestone = useCallback((projectId, milestoneId) => {
+    setProjects((current) =>
+      current.map((project) => {
+        if (project.id !== projectId) return project
+        const list = Array.isArray(project.milestones) ? project.milestones : []
+        return { ...project, milestones: list.filter((m) => m.id !== milestoneId) }
+      }),
+    )
+    setTasks((current) =>
+      current.map((task) => (task.milestoneId === milestoneId ? { ...task, milestoneId: '' } : task)),
+    )
+  }, [])
+
+  const sendProjectMessage = useCallback(({ projectId, senderRole, senderName, text }) => {
+    const clean = String(text || '').trim()
+    if (!projectId || !clean) return null
+    const msg = {
+      id: `msg-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
+      projectId,
+      senderRole: senderRole === 'client' ? 'client' : 'developer',
+      senderName: senderName || (senderRole === 'client' ? 'Client' : 'Developer'),
+      text: clean,
+      createdAt: new Date().toISOString(),
+    }
+    setMessages((current) => [...current, msg])
+    if (msg.senderRole === 'client') {
+      setNotifications((current) => [
+        {
+          id: `notif-${Date.now()}`,
+          title: `New message from ${msg.senderName}`,
+          body: clean.slice(0, 90),
+          time: 'Just now',
+          tone: 'blue',
+          href: `/projects/${projectId}/chat`,
+          read: false,
+        },
+        ...current,
+      ])
+    }
+    return msg
+  }, [])
+
   const value = useMemo(
     () => ({
       session,
@@ -429,6 +539,7 @@ export function AppProvider({ children }) {
       updates,
       sharing,
       notifications,
+      messages,
       toasts,
       profile,
       preferences,
@@ -447,6 +558,10 @@ export function AppProvider({ children }) {
       setShareSettings,
       markAllNotificationsRead,
       markNotificationRead,
+      toggleMilestone,
+      addMilestone,
+      removeMilestone,
+      sendProjectMessage,
     }),
     [
       session,
@@ -460,6 +575,7 @@ export function AppProvider({ children }) {
       updates,
       sharing,
       notifications,
+      messages,
       toasts,
       preferences,
       theme,
@@ -474,6 +590,10 @@ export function AppProvider({ children }) {
       setShareSettings,
       markAllNotificationsRead,
       markNotificationRead,
+      toggleMilestone,
+      addMilestone,
+      removeMilestone,
+      sendProjectMessage,
     ],
   )
 

@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { motion } from 'framer-motion'
 import {
   ArrowLeft,
@@ -5,6 +6,7 @@ import {
   CheckCircle2,
   FileText,
   Lock,
+  MessageSquare,
   Sparkles,
 } from 'lucide-react'
 import { GithubIcon } from '../components/GithubIcon.jsx'
@@ -18,13 +20,15 @@ import {
   tasksForProject,
 } from '../lib/derive'
 import { AssistantChat } from '../components/AssistantChat'
-import { Badge, Progress, Ring } from '../components/ui'
+import { ProjectChat } from '../components/ProjectChat'
+import { Badge, Progress, Ring, Segmented } from '../components/ui'
 import { UpdateBody } from '../components/UpdateCard'
 import { Brand } from '../components/Sidebar'
 
 export function ClientView({ projectId }) {
   const { projects, tasks, updates, sharing } = useApp()
   const { navigate } = useRouter()
+  const [tab, setTab] = useState('overview')
   const project = projects.find((item) => item.id === projectId)
 
   if (!project) {
@@ -50,9 +54,10 @@ export function ClientView({ projectId }) {
   const settings = sharing[project.id]
   const shareOn = settings?.enabled && !settings.revoked
   const lastUpdated = published[0]?.publishedAt
+  const isChatMode = tab === 'chat' || tab === 'ai'
 
   return (
-    <div className="client-shell">
+    <div className={`client-shell ${isChatMode ? 'client-shell--chat' : ''}`}>
       <header className="client-topbar">
         <Brand />
         <span className="client-topbar__divider" aria-hidden="true" />
@@ -65,172 +70,202 @@ export function ClientView({ projectId }) {
         </button>
       </header>
 
-      <main className="client-main">
-        {!shareOn ? (
+      <main className={`client-main ${isChatMode ? 'client-main--chat' : ''}`}>
+        {!isChatMode && !shareOn ? (
           <div className="client-notice" role="status">
             <Lock size={14} aria-hidden="true" />
             This share link is currently disabled. You are seeing a developer preview of the client view.
           </div>
         ) : null}
-        <div className="client-demo-note">
-          Demo preview · no real access control, authentication or email delivery is implemented.
-        </div>
-
-        <motion.section
-          className="client-hero"
-          initial={{ opacity: 0, y: 14 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ type: 'spring', stiffness: 220, damping: 28 }}
-        >
-          <div className="client-hero__text">
-            <p className="eyebrow">{project.client}</p>
-            <h1 className="client-hero__title">{project.name}</h1>
-            <p className="client-hero__desc">{project.description}</p>
-            <div className="client-hero__meta">
-              <Badge tone={PROJECT_TONE[project.status]} dot>{project.status}</Badge>
-              <span><CalendarDays size={13} aria-hidden="true" /> Target {project.dueDate}</span>
-              <span><FileText size={13} aria-hidden="true" /> Updated {formatDate(lastUpdated, { withYear: true })}</span>
+        {!isChatMode ? (
+          <>
+            <div className="client-demo-note">
+              Demo preview · no real access control, authentication or email delivery is implemented.
             </div>
-          </div>
-          <div className="client-hero__ring">
-            <Ring value={project.progress} size={116} stroke={9} tone="blue">
-              <span className="ring__value tabular">{project.progress}%</span>
-              <span className="ring__label">delivered</span>
-            </Ring>
-          </div>
-        </motion.section>
 
-        <div className="client-grid">
-          <section className="card">
-            <h2 className="card__title">Progress at a glance</h2>
-            <p className="card__desc">Work completed against the agreed scope.</p>
-            <div className="client-stats">
-              <div className="client-stat">
-                <span className="client-stat__value tabular">{stats.completed}</span>
-                <span className="client-stat__label">Tasks complete</span>
-              </div>
-              <div className="client-stat">
-                <span className="client-stat__value tabular">{stats.inProgress + stats.inReview}</span>
-                <span className="client-stat__label">In progress</span>
-              </div>
-              <div className="client-stat">
-                <span className="client-stat__value tabular">{stats.todo}</span>
-                <span className="client-stat__label">Planned</span>
-              </div>
-            </div>
-            <Progress value={project.progress} tone="blue" label="Overall delivery progress" />
-            <ul className="client-milestones">
-              {[
-                ['Discovery & planning', 20],
-                ['Build', 75],
-                ['Review & launch', 100],
-              ].map(([label, threshold]) => (
-                <li key={label} className={project.progress >= threshold ? 'is-done' : ''}>
-                  <CheckCircle2 size={14} aria-hidden="true" />
-                  <span>{label}</span>
-                  <span className="muted">{project.progress >= threshold ? 'Complete' : 'In progress'}</span>
-                </li>
-              ))}
-            </ul>
-          </section>
-
-          <section className="card">
-            <h2 className="card__title">Repository highlights</h2>
-            <p className="card__desc">Activity approved by your development team.</p>
-            {repo ? (
-              <>
-                <div className="client-repo">
-                  <GithubIcon size={15} aria-hidden="true" />
-                  <span className="mono">{repo.name}</span>
-                  <Badge tone="gray">Sample</Badge>
+            <motion.section
+              className="client-hero"
+              initial={{ opacity: 0, y: 14 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ type: 'spring', stiffness: 220, damping: 28 }}
+            >
+              <div className="client-hero__text">
+                <div className="client-hero__brand">
+                  {project.logo ? (
+                    <img src={project.logo} alt={`${project.client} logo`} className="client-hero__logo" />
+                  ) : null}
+                  <p className="eyebrow">{project.client}</p>
                 </div>
-                <ul className="client-activity">
-                  {repo.pulls.filter((pull) => pull.state === 'Merged').map((pull) => (
-                    <li key={pull.number}>
-                      <span className="client-activity__dot" aria-hidden="true" />
-                      <span>
-                        <span className="client-activity__title">{pull.title}</span>
-                        <span className="client-activity__meta">Merged · PR #{pull.number} · {pull.updated}</span>
-                      </span>
-                    </li>
-                  ))}
-                  {repo.commits.slice(0, 2).map((commit) => (
-                    <li key={commit.sha}>
-                      <span className="client-activity__dot" aria-hidden="true" />
-                      <span>
-                        <span className="client-activity__title">{commit.message}</span>
-                        <span className="client-activity__meta">{commit.time} · {commit.sha}</span>
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </>
-            ) : (
-              <p className="muted">No repository has been shared for this project.</p>
-            )}
-            <p className="card__footnote">Sample demo activity. Not a live GitHub feed.</p>
-          </section>
+                <h1 className="client-hero__title">{project.name}</h1>
+                <p className="client-hero__desc">{project.description}</p>
+                <div className="client-hero__meta">
+                  <Badge tone={PROJECT_TONE[project.status]} dot>{project.status}</Badge>
+                  <span><CalendarDays size={13} aria-hidden="true" /> Target {project.dueDate}</span>
+                  <span><FileText size={13} aria-hidden="true" /> Updated {formatDate(lastUpdated, { withYear: true })}</span>
+                </div>
+              </div>
+              <div className="client-hero__ring">
+                <Ring value={project.progress} size={116} stroke={9} tone="blue">
+                  <span className="ring__value tabular">{project.progress}%</span>
+                  <span className="ring__label">delivered</span>
+                </Ring>
+              </div>
+            </motion.section>
+          </>
+        ) : null}
+
+        <div className="client-tabs">
+          <Segmented
+            label="Client view sections"
+            value={tab}
+            onChange={setTab}
+            options={[
+              { value: 'overview', label: 'Project overview' },
+              { value: 'chat', label: 'Team chat' },
+              { value: 'ai', label: 'AI Assistant' },
+            ]}
+          />
+          <p className="client-tabs__hint">
+            {tab === 'overview'
+              ? 'Official progress and published updates from your team.'
+              : tab === 'chat'
+                ? 'Direct conversation with your development team.'
+                : 'Separate AI Q&A based only on what is shared here.'}
+          </p>
         </div>
 
-        <section className="client-section">
-          <div className="client-section__head">
-            <div>
-              <h2 className="client-section__title">Project updates</h2>
-              <p className="client-section__desc">Published notes from your development team, newest first.</p>
-            </div>
-            <Badge tone="gray">{published.length} published</Badge>
-          </div>
+        {tab === 'overview' ? (
+          <>
+            <div className="client-grid">
+              <section className="card">
+                <h2 className="card__title">Progress at a glance</h2>
+                <p className="card__desc">Work completed against the agreed scope.</p>
+                <div className="client-stats">
+                  <div className="client-stat">
+                    <span className="client-stat__value tabular">{stats.completed}</span>
+                    <span className="client-stat__label">Tasks complete</span>
+                  </div>
+                  <div className="client-stat">
+                    <span className="client-stat__value tabular">{stats.inProgress + stats.inReview}</span>
+                    <span className="client-stat__label">In progress</span>
+                  </div>
+                  <div className="client-stat">
+                    <span className="client-stat__value tabular">{stats.todo}</span>
+                    <span className="client-stat__label">Planned</span>
+                  </div>
+                </div>
+                <Progress value={project.progress} tone="blue" label="Overall delivery progress" />
+                {(project.milestones?.length || 0) > 0 ? (
+                  <ul className="client-milestones">
+                    {project.milestones.map((m) => (
+                      <li key={m.id} className={m.done ? 'is-done' : ''}>
+                        <CheckCircle2 size={14} aria-hidden="true" />
+                        <span>{m.label}</span>
+                        <span className="muted">{m.done ? 'Complete' : 'In progress'}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="muted" style={{ fontSize: 12.5 }}>No milestones added yet.</p>
+                )}
+              </section>
 
-          {published.length === 0 ? (
-            <div className="client-empty-inline">
-              <FileText size={18} aria-hidden="true" />
-              <p>No updates have been published yet.</p>
-            </div>
-          ) : (
-            <div className="client-updates">
-              {published.map((update) => (
-                <article className="client-update" key={update.id}>
-                  <header className="client-update__head">
-                    <div>
-                      <p className="client-update__date">{formatDateTime(update.publishedAt)}</p>
-                      <h3 className="client-update__title">{update.title}</h3>
+              <section className="card">
+                <h2 className="card__title">Repository highlights</h2>
+                <p className="card__desc">Activity approved by your development team.</p>
+                {repo ? (
+                  <>
+                    <div className="client-repo">
+                      <GithubIcon size={15} aria-hidden="true" />
+                      <span className="mono">{repo.name}</span>
+                      <Badge tone="gray">Sample</Badge>
                     </div>
-                    <Badge tone="green" dot>Published</Badge>
-                  </header>
-                  <UpdateBody update={update} />
-                  <footer className="client-update__foot">Written by {update.author}</footer>
-                </article>
-              ))}
+                    <ul className="client-activity">
+                      {repo.pulls.filter((pull) => pull.state === 'Merged').map((pull) => (
+                        <li key={pull.number}>
+                          <span className="client-activity__dot" aria-hidden="true" />
+                          <span>
+                            <span className="client-activity__title">{pull.title}</span>
+                            <span className="client-activity__meta">Merged · PR #{pull.number} · {pull.updated}</span>
+                          </span>
+                        </li>
+                      ))}
+                      {repo.commits.slice(0, 2).map((commit) => (
+                        <li key={commit.sha}>
+                          <span className="client-activity__dot" aria-hidden="true" />
+                          <span>
+                            <span className="client-activity__title">{commit.message}</span>
+                            <span className="client-activity__meta">{commit.time} · {commit.sha}</span>
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                ) : (
+                  <p className="muted">No repository has been shared for this project.</p>
+                )}
+                <p className="card__footnote">Sample demo activity. Not a live GitHub feed.</p>
+              </section>
             </div>
-          )}
-        </section>
 
-        <section className="client-section">
-          <div className="client-section__head">
-            <div>
-              <h2 className="client-section__title">
-                <Sparkles size={17} aria-hidden="true" /> Ask about this project
-              </h2>
-              <p className="client-section__desc">
-                Get a plain-language answer based on the updates and progress shared here. Demo responses only.
-              </p>
+            <section className="client-section">
+              <div className="client-section__head">
+                <div>
+                  <h2 className="client-section__title">Project updates</h2>
+                  <p className="client-section__desc">Published notes from your development team, newest first.</p>
+                </div>
+                <Badge tone="gray">{published.length} published</Badge>
+              </div>
+
+              {published.length === 0 ? (
+                <div className="client-empty-inline">
+                  <FileText size={18} aria-hidden="true" />
+                  <p>No updates have been published yet.</p>
+                </div>
+              ) : (
+                <div className="client-updates">
+                  {published.map((update) => (
+                    <article className="client-update" key={update.id}>
+                      <header className="client-update__head">
+                        <div>
+                          <p className="client-update__date">{formatDateTime(update.publishedAt)}</p>
+                          <h3 className="client-update__title">{update.title}</h3>
+                        </div>
+                        <Badge tone="green" dot>Published</Badge>
+                      </header>
+                      <UpdateBody update={update} />
+                      <footer className="client-update__foot">Written by {update.author}</footer>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </section>
+          </>
+        ) : tab === 'chat' ? (
+          <section className="client-chat-full" aria-label="Team chat">
+            <div className="card card--flush client-assistant client-assistant--full">
+              <ProjectChat project={project} role="client" />
             </div>
-          </div>
-          <div className="card card--flush client-assistant">
-            <AssistantChat
-              projectId={project.id}
-              compact
-              starterMessage={`Hi — I can explain ${project.name} using only the updates and progress shared with you. What would you like to know?`}
-            />
-          </div>
-        </section>
+          </section>
+        ) : (
+          <section className="client-chat-full" aria-label="AI Assistant">
+            <div className="card card--flush client-assistant client-assistant--full">
+              <AssistantChat
+                projectId={project.id}
+                starterMessage={`Hi — I can explain ${project.name} using only the updates and progress shared with you. What would you like to know?`}
+              />
+            </div>
+          </section>
+        )}
 
-        <footer className="client-footer">
-          <Brand />
-          <span>Client preview generated by Tusk · demo data</span>
-          <span className="client-footer__sep" aria-hidden="true" />
-          <span>{project.client}</span>
-        </footer>
+        {!isChatMode ? (
+          <footer className="client-footer">
+            <Brand />
+            <span>Client preview generated by Tusk · demo data</span>
+            <span className="client-footer__sep" aria-hidden="true" />
+            <span>{project.client}</span>
+          </footer>
+        ) : null}
       </main>
     </div>
   )

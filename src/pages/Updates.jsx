@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
-  ArrowLeft,
   Check,
   Eye,
   FileText,
@@ -295,9 +294,6 @@ export function UpdateEditor({ updateId }) {
   return (
     <div className="page page--editor">
       <div className="editor-top">
-        <button type="button" className="back-link" onClick={() => navigate('/updates')}>
-          <ArrowLeft size={15} aria-hidden="true" /> Updates
-        </button>
         <div className="editor-top__right">
           <Badge tone={existing?.status === 'published' ? 'green' : 'orange'} dot>
             {existing?.status === 'published' ? 'Published' : 'Draft'}

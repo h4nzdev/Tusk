@@ -1,17 +1,20 @@
-import { useEffect, useState } from 'react'
-import { Circle, CircleDot, Trash2 } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { AnimatePresence, motion } from 'framer-motion'
+import { Check, ChevronDown, Circle, CircleDot, Sparkles, Trash2, Wand2 } from 'lucide-react'
 import { GithubIcon } from './GithubIcon.jsx'
 import { priorities, taskStatuses } from '../data/mock'
 import { assignee, dueState, formatDue, initialsForName, isOverdue, PRIORITY_TONE, STATUS_TONE } from '../lib/derive'
 import { useApp } from '../state/store'
-import { Avatar, Badge, Button, Field, Modal, Select } from './ui'
+import { Avatar, Badge, Button, DatePicker, Field, Modal, Select } from './ui'
 
-function emptyForm(projectId, profile, projects) {
+function emptyForm(projectId, profile, projects, milestoneId = '') {
   const firstProjectId = projectId ?? projects?.[0]?.id ?? ''
   return {
     title: '',
     description: '',
     projectId: firstProjectId,
+    milestoneId: milestoneId ?? '',
     status: 'To do',
     priority: 'Medium',
     assignee: profile?.email ?? 'me',
@@ -20,19 +23,94 @@ function emptyForm(projectId, profile, projects) {
   }
 }
 
-export function TaskDialog({ open, onClose, task, defaultProjectId }) {
+const AI_SAMPLES = [
+  {
+    label: 'Bug report',
+    text: 'URGENT: Fix checkout promo code applying twice when user clicks apply fast. Check PR #214 and add a guard before tomorrow.',
+  },
+  {
+    label: 'Client request',
+    text: 'Client asked to add CSV export on the invoices table with date range filter. Medium priority, target in 5 days.',
+  },
+  {
+    label: 'PR follow-up',
+    text: 'Polish mobile spacing on the settings page and update dark mode contrast. Low priority, PR #189.',
+  },
+]
+
+function addDaysIso(days) {
+  const d = new Date()
+  d.setDate(d.getDate() + days)
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+function parseTaskWithMockAI(raw) {
+  const text = raw.trim()
+  const lower = text.toLowerCase()
+
+  // Extract GitHub reference (PR #123, #123, or 7-char sha)
+  const prMatch = text.match(/\bPR\s*#\d+/i) || text.match(/#\d+/)
+  const github = prMatch ? prMatch[0].replace(/\s+/g, ' ').toUpperCase() : ''
+
+  // Priority detection
+  let priority = 'Medium'
+  if (/\b(urgent|asap|critical|blocker|p0|immediately)\b/i.test(lower)) priority = 'Urgent'
+  else if (/\b(high|important|broken|crash|bug|fix|security)\b/i.test(lower)) priority = 'High'
+  else if (/\b(low|minor|polish|nice to have|later)\b/i.test(lower)) priority = 'Low'
+
+  // Status detection
+  let status = 'To do'
+  if (/\b(in review|reviewing|ready for review)\b/i.test(lower)) status = 'In review'
+  else if (/\b(in progress|working on|started)\b/i.test(lower)) status = 'In progress'
+
+  // Due date detection
+  let due = addDaysIso(3)
+  const isoMatch = text.match(/\b(\d{4}-\d{2}-\d{2})\b/)
+  const inDaysMatch = lower.match(/\bin\s+(\d+)\s+days?\b/)
+  if (isoMatch) due = isoMatch[1]
+  else if (/\btoday\b/.test(lower)) due = addDaysIso(0)
+  else if (/\btomorrow\b/.test(lower)) due = addDaysIso(1)
+  else if (inDaysMatch) due = addDaysIso(Math.min(90, Number(inDaysMatch[1])))
+  else if (/\bnext week\b/.test(lower)) due = addDaysIso(7)
+
+  // Clean concise title from first sentence/line
+  const firstLine = text.split(/\r?\n/)[0].split(/(?<=[.!?])\s+/)[0]
+  let title = firstLine
+    .replace(/^[-*•\d.)\s]+/, '')
+    .replace(/^(urgent|high|low|todo|bug|task|client asked to|please|need to)\s*[:,-]?\s*/i, '')
+    .replace(/[.!?]+$/, '')
+    .trim()
+  if (title.length > 72) title = `${title.slice(0, 69).trim()}…`
+  if (title) title = title[0].toUpperCase() + title.slice(1)
+
+  const description = `Context:\n${text}\n\nDone when:\n- Core change implemented and verified\n- Edge cases & UI checked in light/dark theme`
+
+  return { title, description, priority, status, due, github }
+}
+
+export function TaskDialog({ open, onClose, task, defaultProjectId, defaultMilestoneId = '' }) {
   const { projects, createTask, updateTask, deleteTask, toast, profile } = useApp()
-  const [form, setForm] = useState(() => emptyForm(defaultProjectId, profile, projects))
+  const [form, setForm] = useState(() => emptyForm(defaultProjectId, profile, projects, defaultMilestoneId))
   const [error, setError] = useState('')
+  const [aiInput, setAiInput] = useState('')
+  const [aiBusy, setAiBusy] = useState(false)
+  const [aiFilled, setAiFilled] = useState(false)
 
   useEffect(() => {
     if (!open) return
     setError('')
+    setAiInput('')
+    setAiBusy(false)
+    setAiFilled(false)
     if (task) {
       setForm({
         title: task.title,
         description: task.description ?? '',
         projectId: task.projectId,
+        milestoneId: task.milestoneId ?? '',
         status: task.status,
         priority: task.priority,
         assignee: task.assignee,
@@ -40,12 +118,37 @@ export function TaskDialog({ open, onClose, task, defaultProjectId }) {
         github: task.github?.ref ?? '',
       })
     } else {
-      setForm(emptyForm(defaultProjectId, profile, projects))
+      setForm(emptyForm(defaultProjectId, profile, projects, defaultMilestoneId))
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, task, defaultProjectId])
+  }, [open, task, defaultProjectId, defaultMilestoneId])
 
   const set = (key) => (event) => setForm((current) => ({ ...current, [key]: event.target.value }))
+
+  const runMockAI = (sourceText = aiInput) => {
+    const clean = sourceText.trim()
+    if (!clean) {
+      setError('Paste a prompt, client note, or issue first to generate a task.')
+      return
+    }
+    setError('')
+    setAiBusy(true)
+    setTimeout(() => {
+      const parsed = parseTaskWithMockAI(clean)
+      setForm((current) => ({
+        ...current,
+        title: parsed.title || current.title,
+        description: parsed.description,
+        priority: parsed.priority,
+        status: parsed.status,
+        due: parsed.due,
+        github: parsed.github || current.github,
+      }))
+      setAiBusy(false)
+      setAiFilled(true)
+      toast('Task fields drafted by AI (mock)', 'success')
+    }, 320)
+  }
 
   const submit = (event) => {
     event.preventDefault()
@@ -99,6 +202,54 @@ export function TaskDialog({ open, onClose, task, defaultProjectId }) {
       }
     >
       <form id="task-form" className="form" onSubmit={submit}>
+        {!task ? (
+          <div className="task-ai">
+            <div className="task-ai__head">
+              <span className="task-ai__title">
+                <Sparkles size={14} aria-hidden="true" />
+                AI Task Assistant
+              </span>
+              <span className="task-ai__badge">Mock Gen AI</span>
+            </div>
+            <p className="task-ai__hint">
+              Paste a client message, bug report, or AI output — I’ll fill the title, priority, due date, and PR ref.
+            </p>
+            <textarea
+              className="input input--textarea task-ai__input"
+              rows={2}
+              value={aiInput}
+              onChange={(event) => setAiInput(event.target.value)}
+              placeholder="Paste notes or prompt here…"
+              aria-label="Paste text for AI task assistant"
+            />
+            <div className="task-ai__foot">
+              <div className="task-ai__samples" role="group" aria-label="Try an example">
+                {AI_SAMPLES.map((sample) => (
+                  <button
+                    key={sample.label}
+                    type="button"
+                    className="task-ai__sample"
+                    onClick={() => {
+                      setAiInput(sample.text)
+                      runMockAI(sample.text)
+                    }}
+                  >
+                    {sample.label}
+                  </button>
+                ))}
+              </div>
+              <Button
+                variant="primary"
+                size="sm"
+                icon={Wand2}
+                disabled={aiBusy}
+                onClick={() => runMockAI()}
+              >
+                {aiBusy ? 'Drafting…' : aiFilled ? 'Re-draft' : 'Generate task'}
+              </Button>
+            </div>
+          </div>
+        ) : null}
         <Field label="Title" htmlFor="task-title" required>
           <input
             id="task-title"
@@ -125,8 +276,22 @@ export function TaskDialog({ open, onClose, task, defaultProjectId }) {
             <Select
               id="task-project"
               value={form.projectId}
-              onChange={(value) => setForm((current) => ({ ...current, projectId: value }))}
+              onChange={(value) => setForm((current) => ({ ...current, projectId: value, milestoneId: '' }))}
               options={projects.map((project) => ({ value: project.id, label: project.name }))}
+            />
+          </Field>
+          <Field label="Milestone" htmlFor="task-milestone">
+            <Select
+              id="task-milestone"
+              value={form.milestoneId}
+              onChange={(value) => setForm((current) => ({ ...current, milestoneId: value }))}
+              options={[
+                { value: '', label: 'No milestone' },
+                ...((projects.find((p) => p.id === form.projectId)?.milestones || []).map((m) => ({
+                  value: m.id,
+                  label: m.label,
+                }))),
+              ]}
             />
           </Field>
           <Field label="Assignee" htmlFor="task-assignee">
@@ -154,7 +319,12 @@ export function TaskDialog({ open, onClose, task, defaultProjectId }) {
             />
           </Field>
           <Field label="Due date" htmlFor="task-due">
-            <input id="task-due" type="date" className="input" value={form.due} onChange={set('due')} />
+            <DatePicker
+              id="task-due"
+              value={form.due}
+              onChange={(due) => setForm((current) => ({ ...current, due }))}
+              placeholder="Pick a due date"
+            />
           </Field>
           <Field label="GitHub reference" htmlFor="task-github" hint="Optional. Shown as a mock link.">
             <span className="input-with-icon">
@@ -174,21 +344,110 @@ export function TaskDialog({ open, onClose, task, defaultProjectId }) {
   )
 }
 
-export function TaskStatusSelect({ task, onChange, compact = false }) {
+export function TaskStatusSelect({ task, onChange }) {
+  const [open, setOpen] = useState(false)
+  const [coords, setCoords] = useState({ top: 0, left: 0 })
+  const triggerRef = useRef(null)
+  const menuRef = useRef(null)
+  const tone = STATUS_TONE[task.status] || 'gray'
+
+  const toggle = (event) => {
+    event.stopPropagation()
+    if (!open) {
+      const rect = triggerRef.current?.getBoundingClientRect()
+      if (rect) {
+        const menuW = 168
+        const menuH = 164
+        const spaceBelow = window.innerHeight - rect.bottom
+        const top = spaceBelow >= menuH + 8 ? rect.bottom + 6 : Math.max(8, rect.top - menuH - 6)
+        const left = Math.max(8, Math.min(rect.left, window.innerWidth - menuW - 8))
+        setCoords({ top, left })
+      }
+    }
+    setOpen((prev) => !prev)
+  }
+
+  useEffect(() => {
+    if (!open) return undefined
+    const onDown = (event) => {
+      if (triggerRef.current?.contains(event.target) || menuRef.current?.contains(event.target)) return
+      setOpen(false)
+    }
+    const onKey = (event) => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    const onScroll = () => setOpen(false)
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    window.addEventListener('scroll', onScroll, true)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+      window.removeEventListener('scroll', onScroll, true)
+    }
+  }, [open])
+
   return (
-    <span className={`status-select status-select--${STATUS_TONE[task.status]}`}>
-      {task.status === 'Completed' ? <CircleDot size={13} aria-hidden="true" /> : <Circle size={13} aria-hidden="true" />}
-      <select
-        value={task.status}
-        onChange={(event) => onChange(event.target.value)}
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        className={`status-select status-select--${tone} ${open ? 'is-open' : ''}`}
+        onClick={toggle}
         aria-label={`Change status for ${task.title}`}
-        className={compact ? 'is-compact' : ''}
+        aria-haspopup="listbox"
+        aria-expanded={open}
       >
-        {taskStatuses.map((status) => (
-          <option key={status} value={status}>{status}</option>
-        ))}
-      </select>
-    </span>
+        <span className={`status-select__dot status-select__dot--${tone}`} aria-hidden="true" />
+        <span className="status-select__label">{task.status}</span>
+        <ChevronDown size={12} aria-hidden="true" className="status-select__chev" />
+      </button>
+      {createPortal(
+        <AnimatePresence>
+          {open ? (
+            <motion.div
+              ref={menuRef}
+              className="status-menu"
+              role="listbox"
+              aria-label={`Status for ${task.title}`}
+              style={{ top: coords.top, left: coords.left }}
+              initial={{ opacity: 0, y: -5, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -4, scale: 0.98 }}
+              transition={{ duration: 0.13 }}
+              onClick={(event) => event.stopPropagation()}
+            >
+              {taskStatuses.map((status) => {
+                const itemTone = STATUS_TONE[status] || 'gray'
+                const active = status === task.status
+                return (
+                  <button
+                    key={status}
+                    type="button"
+                    role="option"
+                    aria-selected={active}
+                    className={`status-menu__item ${active ? 'is-active' : ''}`}
+                    onClick={() => {
+                      onChange(status)
+                      setOpen(false)
+                    }}
+                  >
+                    {status === 'Completed' ? (
+                      <CircleDot size={13} aria-hidden="true" className={`status-menu__icon status-menu__icon--${itemTone}`} />
+                    ) : (
+                      <Circle size={13} aria-hidden="true" className={`status-menu__icon status-menu__icon--${itemTone}`} />
+                    )}
+                    <span>{status}</span>
+                    {active ? <Check size={13} aria-hidden="true" className="status-menu__check" /> : null}
+                  </button>
+                )
+              })}
+            </motion.div>
+          ) : null}
+        </AnimatePresence>,
+        document.body,
+      )}
+    </>
   )
 }
 

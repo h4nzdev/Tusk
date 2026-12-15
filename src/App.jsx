@@ -13,6 +13,8 @@ import { Overview } from './pages/Overview'
 import { Projects } from './pages/Projects'
 import { ProjectDetail } from './pages/ProjectDetail'
 import { Tasks } from './pages/Tasks'
+import { TaskDetail } from './pages/TaskDetail'
+import { Landing } from './pages/Landing'
 import { Updates, UpdateEditor } from './pages/Updates'
 import { GithubActivity } from './pages/GithubActivity'
 import { Assistant } from './pages/Assistant'
@@ -110,10 +112,29 @@ function Workspace() {
     window.scrollTo({ top: 0, behavior: 'auto' })
   }, [path])
 
-  const [root, second, third] = segments
+  const [root, second, third, fourth] = segments
   const isClientView = root === 'client'
+  const isLanding = root === 'welcome'
+  const isAuthRoute = root === 'auth' || root === 'login'
+
+  if (isLanding) {
+    return (
+      <>
+        <Landing />
+        <ToastStack toasts={toasts} onDismiss={dismissToast} />
+      </>
+    )
+  }
 
   if (!isAuthenticated && !isClientView) {
+    if (!isAuthRoute) {
+      return (
+        <>
+          <Landing />
+          <ToastStack toasts={toasts} onDismiss={dismissToast} />
+        </>
+      )
+    }
     return (
       <>
         <AuthScreen />
@@ -126,12 +147,16 @@ function Workspace() {
   let page = null
   if (isClientView) {
     page = <ClientView projectId={second ?? ''} />
-  } else if (!root || root === 'overview') {
+  } else if (!root || root === 'overview' || root === 'auth' || root === 'login') {
     page = <Overview />
   } else if (root === 'projects') {
-    page = second ? <ProjectDetail projectId={second} tab={third} /> : <Projects />
+    if (second && third === 'tasks' && fourth) {
+      page = <TaskDetail projectId={second} taskId={fourth} />
+    } else {
+      page = second ? <ProjectDetail projectId={second} tab={third} /> : <Projects />
+    }
   } else if (root === 'tasks') {
-    page = <Tasks />
+    page = second ? <TaskDetail taskId={second} /> : <Tasks />
   } else if (root === 'updates') {
     if (!second) page = <Updates />
     else if (second === 'new') page = <UpdateEditor />
@@ -192,6 +217,17 @@ function Workspace() {
           onOpenSearch={() => setPaletteOpen(true)}
           onOpenMenu={() => setDrawerOpen(true)}
           isMobile={isMobile}
+          back={
+            root === 'projects' && second && third === 'tasks' && fourth
+              ? { label: 'Project tasks', to: `/projects/${second}/tasks` }
+              : root === 'projects' && second
+                ? { label: 'All projects', to: '/projects' }
+                : root === 'tasks' && second
+                  ? { label: 'All tasks', to: '/tasks' }
+                  : root === 'updates' && second
+                    ? { label: 'Updates', to: '/updates' }
+                    : null
+          }
         />
         <main id="main-content" className="shell__content" tabIndex={-1}>
           <AnimatePresence mode="wait" initial={false}>

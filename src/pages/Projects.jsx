@@ -1,11 +1,14 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   ArrowRight,
   FolderClosed,
+  ImagePlus,
   Plus,
   Search,
   Share2,
+  Sparkles,
+  Upload,
   Users,
 } from 'lucide-react'
 import { GithubIcon } from '../components/GithubIcon.jsx'
@@ -15,6 +18,7 @@ import { PROJECT_TONE, projectProgress, taskStats, tasksForProject } from '../li
 import {
   Badge,
   Button,
+  DatePicker,
   EmptyState,
   Field,
   Modal,
@@ -45,9 +49,14 @@ function ProjectCard({ project, tasks, onOpen, onShare }) {
     >
       <div className="project-card__accent" aria-hidden="true" />
       <header className="project-card__head">
-        <div className="project-card__title-wrap">
-          <h3 className="project-card__title">{project.name}</h3>
-          <p className="project-card__client">{project.client}</p>
+        <div className="project-card__ident">
+          {project.logo ? (
+            <img src={project.logo} alt={`${project.client} logo`} className="project-card__logo" />
+          ) : null}
+          <div className="project-card__title-wrap">
+            <h3 className="project-card__title">{project.name}</h3>
+            <p className="project-card__client">{project.client}</p>
+          </div>
         </div>
         <Badge tone={PROJECT_TONE[project.status]} dot>{project.status}</Badge>
       </header>
@@ -62,6 +71,7 @@ function ProjectCard({ project, tasks, onOpen, onShare }) {
       </div>
 
       <div className="project-card__tags">
+        {project.category ? <Badge tone="blue">{project.category}</Badge> : null}
         <span className={`tag ${project.repo.connected ? '' : 'tag--muted'}`}>
           <GithubIcon size={12} aria-hidden="true" />
           {project.repo.connected ? project.repo.name : 'No repo connected'}
@@ -87,15 +97,86 @@ function ProjectCard({ project, tasks, onOpen, onShare }) {
   )
 }
 
+const CATEGORIES = ['Web app', 'Mobile app', 'API / Backend', 'Desktop', 'Design system', 'Other']
+
+const MOCK_GITHUB_REPOS = [
+  { repo: 'hanz/bidit-mobile', name: 'Bidit Mobile App', category: 'Mobile app', description: 'Cross-platform mobile marketplace app with real-time bidding.' },
+  { repo: 'hanz/bidit-web', name: 'Bidit Web Portal', category: 'Web app', description: 'Customer-facing storefront and seller dashboard.' },
+  { repo: 'hanz/tusk-api', name: 'Tusk Core API', category: 'API / Backend', description: 'REST API, auth, and webhook sync service.' },
+]
+
+const HEADER_WORDS = new Set(['milestone', 'milestones', 'phase', 'phases', 'title', 'name', 'task', 'deliverable'])
+
+function parseMilestonesText(raw, isCsv = false) {
+  const lines = String(raw || '').split(/\r?\n/)
+  const out = []
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim()
+    if (!line) continue
+    if (isCsv || (lines.length === 1 && line.includes(','))) {
+      // Split CSV row respecting double quotes
+      const cells = line.match(/("([^"]|"")*"|[^,]+)/g) || []
+      const cleaned = cells.map((c) => c.trim().replace(/^"|"$/g, '').replace(/""/g, '"').trim()).filter(Boolean)
+      if (lines.length === 1) {
+        out.push(...cleaned)
+      } else if (cleaned[0]) {
+        if (i === 0 && HEADER_WORDS.has(cleaned[0].toLowerCase())) continue
+        out.push(cleaned[0])
+      }
+    } else {
+      const cleaned = line.replace(/^[-*•\u2022]\s+/, '').replace(/^\d+[.)]\s+/, '').trim()
+      if (cleaned && !(i === 0 && HEADER_WORDS.has(cleaned.toLowerCase()))) out.push(cleaned)
+    }
+  }
+  return [...new Set(out)].slice(0, 20)
+}
+
+function generateMilestones(name, desc, category = '') {
+  const text = `${category} ${name} ${desc}`.toLowerCase()
+  if (/\b(mobile|ios|android|flutter|react native)\b/.test(text)) {
+    return [
+      'App architecture & auth setup',
+      'Core screens & navigation',
+      'API integration & offline state',
+      'Device QA & store submission',
+    ]
+  }
+  if (/\b(api|backend|server|database)\b/.test(text)) {
+    return [
+      'Schema & endpoint specification',
+      'Core API & auth implementation',
+      'Integration tests & rate limits',
+      'Staging deploy & monitoring',
+    ]
+  }
+  if (/\b(design system)\b/.test(text)) {
+    return [
+      'Tokens & typography foundations',
+      'Core UI primitives & states',
+      'Documentation & usage stories',
+      'Package release & adoption',
+    ]
+  }
+  return [
+    'Discovery & technical scope',
+    'UI architecture & core build',
+    'Client review & polish',
+    'Launch & handoff',
+  ]
+}
+
 export function Projects() {
-  const { projects, tasks, createProject } = useApp()
+  const { projects, tasks, createProject, toast } = useApp()
   const { navigate } = useRouter()
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('All')
   const [sort, setSort] = useState('recent')
   const [modalOpen, setModalOpen] = useState(false)
-  const [form, setForm] = useState({ name: '', client: '', description: '', repo: '', dueDate: '' })
+  const [form, setForm] = useState({ name: '', client: '', category: 'Web app', logo: '', description: '', repo: '', dueDate: '', milestones: [] })
+  const [milestoneDraft, setMilestoneDraft] = useState('')
   const [error, setError] = useState('')
+  const fileInputRef = useRef(null)
+  const logoInputRef = useRef(null)
 
   const filtered = useMemo(() => {
     const term = query.trim().toLowerCase()
@@ -113,15 +194,112 @@ export function Projects() {
 
   const open = (id) => navigate(`/projects/${id}`)
 
+  const appendMilestones = (items) => {
+    if (!items.length) return 0
+    let added = 0
+    setForm((current) => {
+      const existing = new Set(current.milestones.map((m) => m.toLowerCase()))
+      const fresh = items.filter((item) => !existing.has(item.toLowerCase()))
+      added = fresh.length
+      return fresh.length ? { ...current, milestones: [...current.milestones, ...fresh] } : current
+    })
+    return added
+  }
+
+  const addDraftMilestone = () => {
+    const items = parseMilestonesText(milestoneDraft, false)
+    if (!items.length) return
+    appendMilestones(items)
+    setMilestoneDraft('')
+  }
+
+  const handleMilestonePaste = (event) => {
+    const pasted = event.clipboardData?.getData('text') || ''
+    if (!pasted.includes('\n') && !pasted.includes(',')) return
+    const items = parseMilestonesText(pasted, pasted.includes(','))
+    if (items.length > 1) {
+      event.preventDefault()
+      appendMilestones(items)
+      setMilestoneDraft('')
+      toast(`Added ${items.length} milestones from paste`, 'success')
+    }
+  }
+
+  const handleMilestoneFile = async (event) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    const isCsv = file.name.toLowerCase().endsWith('.csv')
+    const raw = await file.text()
+    const items = parseMilestonesText(raw, isCsv)
+    if (!items.length) {
+      toast('No milestones found in file', 'neutral')
+      return
+    }
+    appendMilestones(items)
+    toast(`Imported ${items.length} milestones from ${file.name}`, 'success')
+  }
+
+  const handleAutoGenerate = () => {
+    const items = generateMilestones(form.name, form.description, form.category)
+    appendMilestones(items)
+    toast('Milestones auto-generated (mock)', 'success')
+  }
+
+  const pickGithubRepo = (item) => {
+    setForm((current) => ({
+      ...current,
+      repo: item.repo,
+      name: current.name || item.name,
+      category: item.category,
+      description: current.description || item.description,
+    }))
+    toast(`Loaded ${item.repo} (mock)`, 'success')
+  }
+
+  const handleRepoChange = (raw) => {
+    const cleaned = raw.trim().replace(/^https?:\/\/(www\.)?github\.com\//i, '').replace(/\.git$/i, '').replace(/\/+$/, '')
+    const repoName = cleaned.includes('/') ? cleaned.split('/')[1] : ''
+    setForm((current) => ({
+      ...current,
+      repo: cleaned,
+      name: current.name || (repoName ? repoName.replace(/[-_]+/g, ' ') : ''),
+    }))
+  }
+
+  const handleLogoFile = (event) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    if (!file.type.startsWith('image/')) {
+      toast('Choose an image file (PNG, JPG, SVG, WebP)', 'neutral')
+      return
+    }
+    if (file.size > 1_500_000) {
+      toast('Logo must be under 1.5 MB', 'neutral')
+      return
+    }
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setForm((current) => ({ ...current, logo: reader.result }))
+      }
+    }
+    reader.readAsDataURL(file)
+  }
+
   const submitProject = (event) => {
     event.preventDefault()
     if (!form.name.trim() || !form.client.trim()) {
       setError('Project name and client are required.')
       return
     }
-    const project = createProject(form)
+    const extra = milestoneDraft.trim()
+    const payload = extra ? { ...form, milestones: [...form.milestones, extra] } : form
+    const project = createProject(payload)
     setModalOpen(false)
-    setForm({ name: '', client: '', description: '', repo: '', dueDate: '' })
+    setForm({ name: '', client: '', category: 'Web app', logo: '', description: '', repo: '', dueDate: '', milestones: [] })
+    setMilestoneDraft('')
     setError('')
     navigate(`/projects/${project.id}`)
   }
@@ -221,16 +399,51 @@ export function Projects() {
         }
       >
         <form id="project-form" className="form" onSubmit={submitProject}>
-          <Field label="Project name" htmlFor="project-name" required>
-            <input
-              id="project-name"
-              className="input"
-              value={form.name}
-              onChange={(event) => setForm({ ...form, name: event.target.value })}
-              placeholder="e.g. Meridian Checkout Rebuild"
-              autoFocus
-            />
+          <Field label="Import from GitHub" htmlFor="project-repo" hint="Pick a sample repo or paste a GitHub URL / owner/repo to prefill.">
+            <span className="input-with-icon">
+              <GithubIcon size={15} aria-hidden="true" />
+              <input
+                id="project-repo"
+                className="input"
+                value={form.repo}
+                onChange={(event) => handleRepoChange(event.target.value)}
+                placeholder="owner/repo or https://github.com/owner/repo"
+              />
+            </span>
+            <div className="milestone-tools">
+              {MOCK_GITHUB_REPOS.map((item) => (
+                <button
+                  key={item.repo}
+                  type="button"
+                  className="milestone-tool"
+                  onClick={() => pickGithubRepo(item)}
+                >
+                  <GithubIcon size={12} aria-hidden="true" />
+                  {item.repo}
+                </button>
+              ))}
+            </div>
           </Field>
+          <div className="form-grid">
+            <Field label="Project name" htmlFor="project-name" required>
+              <input
+                id="project-name"
+                className="input"
+                value={form.name}
+                onChange={(event) => setForm({ ...form, name: event.target.value })}
+                placeholder="e.g. Meridian Checkout Rebuild"
+                autoFocus
+              />
+            </Field>
+            <Field label="Category" htmlFor="project-category">
+              <Select
+                id="project-category"
+                value={form.category}
+                onChange={(category) => setForm({ ...form, category })}
+                options={CATEGORIES}
+              />
+            </Field>
+          </div>
           <div className="form-grid">
             <Field label="Client" htmlFor="project-client" required>
               <input
@@ -242,15 +455,45 @@ export function Projects() {
               />
             </Field>
             <Field label="Target date" htmlFor="project-due">
-              <input
+              <DatePicker
                 id="project-due"
-                type="date"
-                className="input"
                 value={form.dueDate}
-                onChange={(event) => setForm({ ...form, dueDate: event.target.value })}
+                onChange={(dueDate) => setForm({ ...form, dueDate })}
+                placeholder="Pick a target date"
               />
             </Field>
           </div>
+          <Field label="Company logo" htmlFor="project-logo" hint="Optional. Shown on the project card, header, and client view.">
+            <div className="logo-picker">
+              <div className="logo-picker__preview" aria-hidden="true">
+                {form.logo ? (
+                  <img src={form.logo} alt="" />
+                ) : (
+                  <span>{(form.client || form.name || 'CO').trim().slice(0, 2).toUpperCase()}</span>
+                )}
+              </div>
+              <input
+                ref={logoInputRef}
+                id="project-logo"
+                type="file"
+                accept="image/*"
+                onChange={handleLogoFile}
+                hidden
+              />
+              <Button variant="secondary" size="sm" icon={ImagePlus} onClick={() => logoInputRef.current?.click()}>
+                {form.logo ? 'Change logo' : 'Upload logo'}
+              </Button>
+              {form.logo ? (
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={() => setForm((current) => ({ ...current, logo: '' }))}
+                >
+                  Remove
+                </button>
+              ) : null}
+            </div>
+          </Field>
           <Field label="Short description" htmlFor="project-desc">
             <textarea
               id="project-desc"
@@ -261,14 +504,62 @@ export function Projects() {
               placeholder="What are you building and for whom?"
             />
           </Field>
-          <Field label="Repository" htmlFor="project-repo" hint="Optional. Recorded as a demo repository name; nothing is connected.">
-            <input
-              id="project-repo"
-              className="input"
-              value={form.repo}
-              onChange={(event) => setForm({ ...form, repo: event.target.value })}
-              placeholder="owner/repo"
-            />
+          <Field label="Milestones" htmlFor="project-milestone" hint="Type, paste a list/CSV, upload a .txt/.csv file, or auto-generate.">
+            <div className="milestone-add milestone-add--modal">
+              <input
+                id="project-milestone"
+                className="input"
+                value={milestoneDraft}
+                onChange={(event) => setMilestoneDraft(event.target.value)}
+                onPaste={handleMilestonePaste}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault()
+                    addDraftMilestone()
+                  }
+                }}
+                placeholder="e.g. Phase 1 — Auth & Setup (or paste list)"
+              />
+              <Button variant="secondary" size="sm" icon={Plus} onClick={addDraftMilestone} disabled={!milestoneDraft.trim()}>
+                Add
+              </Button>
+            </div>
+            <div className="milestone-tools">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".txt,.csv,text/plain,text/csv"
+                onChange={handleMilestoneFile}
+                hidden
+              />
+              <button type="button" className="milestone-tool" onClick={() => fileInputRef.current?.click()}>
+                <Upload size={12} aria-hidden="true" /> Import .txt / .csv
+              </button>
+              <button type="button" className="milestone-tool milestone-tool--ai" onClick={handleAutoGenerate}>
+                <Sparkles size={12} aria-hidden="true" /> Auto-generate
+              </button>
+            </div>
+            {form.milestones.length > 0 ? (
+              <div className="milestone-drafts">
+                {form.milestones.map((label, idx) => (
+                  <span key={`${label}-${idx}`} className="milestone-draft">
+                    <span>{idx + 1}. {label}</span>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${label}`}
+                      onClick={() =>
+                        setForm((current) => ({
+                          ...current,
+                          milestones: current.milestones.filter((_, i) => i !== idx),
+                        }))
+                      }
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            ) : null}
           </Field>
           {error ? <p className="form__error" role="alert">{error}</p> : null}
         </form>

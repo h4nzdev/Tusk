@@ -1,7 +1,7 @@
-import { useEffect } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'framer-motion'
-import { Check, ChevronDown, X } from 'lucide-react'
+import { Calendar, Check, ChevronDown, ChevronLeft, ChevronRight, X } from 'lucide-react'
 
 export function Button({
   children,
@@ -306,4 +306,208 @@ export function SectionHeader({ title, description, action }) {
 
 export function DemoTag({ children = 'Sample data' }) {
   return <span className="demo-tag">{children}</span>
+}
+
+const WEEKDAYS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa']
+
+function parseIsoDate(iso) {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null
+  const [y, m, d] = iso.split('-').map(Number)
+  return new Date(y, m - 1, d)
+}
+
+function toIsoDate(date) {
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+function buildMonthGrid(year, month) {
+  const first = new Date(year, month, 1)
+  const startOffset = first.getDay()
+  const days = []
+  for (let i = 0; i < 42; i++) {
+    const d = new Date(year, month, 1 - startOffset + i)
+    days.push({ date: d, iso: toIsoDate(d), outside: d.getMonth() !== month })
+  }
+  return days
+}
+
+export function DatePicker({ id, value = '', onChange, placeholder = 'Pick a date' }) {
+  const selected = parseIsoDate(value)
+  const [todayIso] = useState(() => toIsoDate(new Date()))
+  const [open, setOpen] = useState(false)
+  const [view, setView] = useState(() => {
+    const base = selected || new Date()
+    return { year: base.getFullYear(), month: base.getMonth() }
+  })
+  const [coords, setCoords] = useState({ top: 0, left: 0 })
+  const triggerRef = useRef(null)
+  const popoverRef = useRef(null)
+
+  const openPicker = () => {
+    if (!open) {
+      const base = parseIsoDate(value) || new Date()
+      setView({ year: base.getFullYear(), month: base.getMonth() })
+      const rect = triggerRef.current?.getBoundingClientRect()
+      if (rect) {
+        const popW = 280
+        const popH = 326
+        const spaceBelow = window.innerHeight - rect.bottom
+        const top = spaceBelow >= popH + 10 ? rect.bottom + 6 : Math.max(8, rect.top - popH - 6)
+        const left = Math.max(8, Math.min(rect.left, window.innerWidth - popW - 8))
+        setCoords({ top, left })
+      }
+    }
+    setOpen((prev) => !prev)
+  }
+
+  useEffect(() => {
+    if (!open) return undefined
+    const onDown = (event) => {
+      if (
+        triggerRef.current?.contains(event.target) ||
+        popoverRef.current?.contains(event.target)
+      ) return
+      setOpen(false)
+    }
+    const onKey = (event) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation()
+        setOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey, true)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey, true)
+    }
+  }, [open])
+
+  const shiftMonth = (delta) => {
+    setView(({ year, month }) => {
+      const next = new Date(year, month + delta, 1)
+      return { year: next.getFullYear(), month: next.getMonth() }
+    })
+  }
+
+  const label = selected
+    ? selected.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })
+    : placeholder
+
+  const monthLabel = new Date(view.year, view.month, 1).toLocaleDateString('en-US', {
+    month: 'long',
+    year: 'numeric',
+  })
+
+  const days = buildMonthGrid(view.year, view.month)
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        id={id}
+        type="button"
+        className={`datepicker-trigger ${selected ? '' : 'is-empty'}`}
+        onClick={openPicker}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+      >
+        <Calendar size={15} aria-hidden="true" className="datepicker-trigger__icon" />
+        <span className="datepicker-trigger__text">{label}</span>
+      </button>
+      {createPortal(
+        <AnimatePresence>
+          {open ? (
+            <motion.div
+              ref={popoverRef}
+              className="datepicker-pop"
+              role="dialog"
+              aria-label="Choose a date"
+              style={{ top: coords.top, left: coords.left }}
+              initial={{ opacity: 0, y: -6, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -4, scale: 0.98 }}
+              transition={{ duration: 0.14 }}
+            >
+              <div className="datepicker-pop__head">
+                <button
+                  type="button"
+                  className="datepicker-pop__nav"
+                  onClick={() => shiftMonth(-1)}
+                  aria-label="Previous month"
+                >
+                  <ChevronLeft size={15} aria-hidden="true" />
+                </button>
+                <span className="datepicker-pop__month">{monthLabel}</span>
+                <button
+                  type="button"
+                  className="datepicker-pop__nav"
+                  onClick={() => shiftMonth(1)}
+                  aria-label="Next month"
+                >
+                  <ChevronRight size={15} aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="datepicker-pop__weekdays" aria-hidden="true">
+                {WEEKDAYS.map((day) => (
+                  <span key={day}>{day}</span>
+                ))}
+              </div>
+
+              <div className="datepicker-pop__grid" role="grid">
+                {days.map((item) => {
+                  const isSelected = item.iso === value
+                  const isToday = item.iso === todayIso
+                  return (
+                    <button
+                      key={item.iso}
+                      type="button"
+                      className={`datepicker-pop__day ${item.outside ? 'is-outside' : ''} ${isToday ? 'is-today' : ''} ${isSelected ? 'is-selected' : ''}`}
+                      onClick={() => {
+                        onChange(item.iso)
+                        setOpen(false)
+                      }}
+                      aria-pressed={isSelected}
+                    >
+                      {item.date.getDate()}
+                    </button>
+                  )
+                })}
+              </div>
+
+              <div className="datepicker-pop__foot">
+                <button
+                  type="button"
+                  className="datepicker-pop__foot-btn"
+                  onClick={() => {
+                    onChange(todayIso)
+                    setOpen(false)
+                  }}
+                >
+                  Today
+                </button>
+                {value ? (
+                  <button
+                    type="button"
+                    className="datepicker-pop__foot-btn"
+                    onClick={() => {
+                      onChange('')
+                      setOpen(false)
+                    }}
+                  >
+                    Clear
+                  </button>
+                ) : null}
+              </div>
+            </motion.div>
+          ) : null}
+        </AnimatePresence>,
+        document.body,
+      )}
+    </>
+  )
 }

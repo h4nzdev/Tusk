@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
+  ArrowLeft,
   Bell,
   ChevronDown,
   Cloud,
@@ -34,7 +35,7 @@ function useOutsideClose(open, onClose) {
   return ref
 }
 
-export function Topbar({ navigate, onOpenSearch, onOpenMenu, isMobile }) {
+export function Topbar({ navigate, onOpenSearch, onOpenMenu, isMobile, back = null }) {
   const { notifications, markAllNotificationsRead, markNotificationRead, profile, logout, projects } = useApp()
   const [bellOpen, setBellOpen] = useState(false)
   const [profileOpen, setProfileOpen] = useState(false)
@@ -42,12 +43,18 @@ export function Topbar({ navigate, onOpenSearch, onOpenMenu, isMobile }) {
   const profileRef = useOutsideClose(profileOpen, () => setProfileOpen(false))
 
   const unread = notifications.filter((item) => !item.read).length
+  const firstName = (profile?.name || 'Account').trim().split(/\s+/)[0]
 
   return (
     <header className="topbar">
       <div className="topbar__left">
         {isMobile ? <IconButton label="Open navigation" icon={Menu} onClick={onOpenMenu} /> : null}
-        <span className="topbar__workspace-name">Workspace</span>
+        {back ? (
+          <button type="button" className="topbar__back" onClick={() => navigate(back.to)}>
+            <ArrowLeft size={15} aria-hidden="true" />
+            <span>{back.label}</span>
+          </button>
+        ) : null}
       </div>
 
       <div className="topbar__right">
@@ -124,7 +131,8 @@ export function Topbar({ navigate, onOpenSearch, onOpenMenu, isMobile }) {
             aria-label="Account menu"
           >
             <Avatar person={{ initials: initialsForName(profile?.name), tone: 'blue', name: profile.name }} size={30} />
-            <ChevronDown size={13} aria-hidden="true" className="profile-trigger__chev" />
+            <span className="profile-trigger__name">{firstName}</span>
+            <ChevronDown size={14} aria-hidden="true" className="profile-trigger__chev" />
           </button>
           <AnimatePresence>
             {profileOpen ? (

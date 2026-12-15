@@ -114,8 +114,7 @@ export function Tasks() {
     setDialogOpen(true)
   }
   const openTask = (task) => {
-    setEditing(task)
-    setDialogOpen(true)
+    navigate(task.projectId ? `/projects/${task.projectId}/tasks/${task.id}` : `/tasks/${task.id}`)
   }
   const changeStatus = (task, status) => updateTask(task.id, { status })
 

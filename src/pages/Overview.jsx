@@ -8,11 +8,11 @@ import {
   Clock3,
   Code2,
   FileText,
+  Flame,
   FolderClosed,
   GitPullRequestArrow,
   Layers,
   ListChecks,
-  Lock,
   Play,
   Plus,
   Zap,
@@ -66,11 +66,53 @@ function segments(done, total, width = 12) {
   return Array.from({ length: width }, (_, i) => (i + 0.5) * (safeTotal / width) <= done)
 }
 
+const WEEK_DAYS = ['M', 'T', 'W', 'Th', 'F', 'S', 'Su']
+const STREAK_KEY = 'tusk-streak-days'
+
+function toLocalIso(date) {
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+function loadWeekStreak() {
+  const now = new Date()
+  const todayIso = toLocalIso(now)
+  let saved = []
+  try {
+    const raw = JSON.parse(localStorage.getItem(STREAK_KEY) || '[]')
+    if (Array.isArray(raw)) saved = raw
+  } catch { /* ignore */ }
+  const set = new Set(saved)
+  set.add(todayIso)
+  try {
+    localStorage.setItem(STREAK_KEY, JSON.stringify([...set].slice(-60)))
+  } catch { /* ignore */ }
+
+  const dow = (now.getDay() + 6) % 7 // Mon = 0 .. Sun = 6
+  const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - dow)
+  const days = WEEK_DAYS.map((label, i) => {
+    const d = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i)
+    const iso = toLocalIso(d)
+    return { label, iso, active: set.has(iso), isToday: i === dow }
+  })
+
+  let count = 0
+  for (let i = 0; i < 60; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i)
+    if (set.has(toLocalIso(d))) count += 1
+    else break
+  }
+  return { days, count }
+}
+
 export function Overview() {
   const { projects, tasks, updates, profile, updateTask } = useApp()
   const { navigate } = useRouter()
   const [taskOpen, setTaskOpen] = useState(false)
   const [editingTask, setEditingTask] = useState(null)
+  const [streak] = useState(loadWeekStreak)
   const rootRef = useRef(null)
 
   const currentTask = pickCurrentTask(tasks)
@@ -123,7 +165,11 @@ export function Overview() {
   const hasProjects = projects.length > 0
 
   const openDialogFor = (task) => {
-    setEditingTask(task)
+    if (task) {
+      navigate(task.projectId ? `/projects/${task.projectId}/tasks/${task.id}` : `/tasks/${task.id}`)
+      return
+    }
+    setEditingTask(null)
     setTaskOpen(true)
   }
   const closeDialog = () => {
@@ -143,20 +189,17 @@ export function Overview() {
           <p className="eyebrow">{today}</p>
           <h1 className="page-title">{greeting()}{firstName ? `, ${firstName}!` : '!'}</h1>
         </div>
-        <div className="page-head__actions">
-          {hasProjects ? (
-            <>
-              <Button variant="secondary" icon={FileText} onClick={() => navigate('/updates/new')}>Write update</Button>
-              <Button variant="primary" icon={Plus} onClick={() => openDialogFor(null)}>New task</Button>
-            </>
-          ) : (
-            <Button variant="primary" icon={Plus} onClick={() => navigate('/projects')} data-tour="create-project">Create project</Button>
-          )}
-        </div>
+        {hasProjects ? (
+          <div className="page-head__actions">
+            <Button variant="secondary" icon={FileText} onClick={() => navigate('/updates/new')}>Write update</Button>
+            <Button variant="primary" icon={Plus} onClick={() => openDialogFor(null)}>New task</Button>
+          </div>
+        ) : null}
       </header>
 
-      {/* Hero row: big current-task card + continue-project card */}
+      {/* Hero row: big current-task card + streak card | continue-project card */}
       <div className="home-hero js-reveal">
+        <div className="home-hero__left">
         {currentTask ? (
           <motion.section
             className={`hero-task ${currentOverdue ? 'hero-task--overdue' : ''}`}
@@ -228,7 +271,7 @@ export function Overview() {
                     <Plus size={15} aria-hidden="true" /> New task
                   </button>
                 ) : (
-                  <button type="button" className="hero-task__start" onClick={() => navigate('/projects')}>
+                  <button type="button" className="hero-task__start" onClick={() => navigate('/projects')} data-tour="create-project">
                     Create project <ArrowRight size={15} aria-hidden="true" />
                   </button>
                 )}
@@ -236,6 +279,36 @@ export function Overview() {
             </div>
           </section>
         )}
+
+          <section className="streak-card" aria-label="Weekly streak">
+            <div className="streak-card__info">
+              <span className="streak-card__badge" aria-hidden="true">
+                <Flame size={18} />
+              </span>
+              <div>
+                <p className="streak-card__title">
+                  {streak.count} {streak.count === 1 ? 'day' : 'days'} streak
+                </p>
+                <p className="streak-card__sub">Show up each day to keep your flame alive.</p>
+              </div>
+            </div>
+            <div className="streak-card__days" role="list" aria-label="This week">
+              {streak.days.map((day) => (
+                <div
+                  key={day.iso}
+                  role="listitem"
+                  className={`streak-day ${day.active ? 'is-active' : ''} ${day.isToday ? 'is-today' : ''}`}
+                  aria-label={`${day.label}${day.active ? ', completed' : ''}`}
+                >
+                  <span className="streak-day__dot" aria-hidden="true">
+                    {day.active ? <Flame size={13} /> : null}
+                  </span>
+                  <span className="streak-day__label">{day.label}</span>
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
 
         <aside className="continue-card js-reveal" aria-label="Continue project">
           <div className="continue-card__head">
@@ -297,11 +370,6 @@ export function Overview() {
                 <p className="continue-card__next-label">Next up</p>
                 <p className="continue-card__next-title">Create your first project</p>
               </div>
-              <div className="continue-card__actions">
-                <Button variant="primary" className="continue-card__btn" onClick={() => navigate('/projects')}>
-                  <Plus size={14} aria-hidden="true" /> New project
-                </Button>
-              </div>
             </>
           )}
         </aside>
@@ -325,9 +393,7 @@ export function Overview() {
             </p>
             {hasProjects ? (
               <Button variant="primary" size="sm" icon={Plus} onClick={() => openDialogFor(null)}>New task</Button>
-            ) : (
-              <Button variant="primary" size="sm" icon={Plus} onClick={() => navigate('/projects')}>Create project</Button>
-            )}
+            ) : null}
           </div>
         ) : (
           <div className="task-strip">
@@ -361,28 +427,6 @@ export function Overview() {
             })}
           </div>
         )}
-      </section>
-
-      {/* Black banner */}
-      <section className="home-banner js-reveal" aria-label="Workspace note">
-        <span className="home-banner__icon"><Lock size={16} aria-hidden="true" /></span>
-        <div className="home-banner__text">
-          <p className="home-banner__title">
-            {overdueTasks.length ? `${plural(overdueTasks.length, 'task')} overdue` : 'You are in the demo workspace'}
-          </p>
-          <p className="home-banner__desc">
-            {overdueTasks.length
-              ? 'Open the overdue task from the strip above, or see the full task list.'
-              : 'Data stays in this browser. GitHub and client links are previews only for now.'}
-          </p>
-        </div>
-        <button
-          type="button"
-          className="home-banner__link"
-          onClick={() => navigate(overdueTasks.length ? '/tasks?status=overdue' : '/tasks')}
-        >
-          {overdueTasks.length ? 'See overdue tasks' : 'See tasks'} <ArrowRight size={14} aria-hidden="true" />
-        </button>
       </section>
 
       {/* Bottom detail rows (keep existing info, compact) */}

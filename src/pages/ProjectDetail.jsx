@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
-  ArrowLeft,
   ArrowRight,
   CalendarDays,
   CheckCircle2,
@@ -31,6 +30,7 @@ import { Badge, Button, DemoTag, EmptyState, Progress, Ring, SectionHeader } fro
 import { TaskDialog, TaskRow } from '../components/TaskParts'
 import { UpdateCard } from '../components/UpdateCard'
 import { AssistantChat } from '../components/AssistantChat'
+import { ProjectChat } from '../components/ProjectChat'
 import { SharePanel } from '../components/SharePanel'
 import { GithubActivity } from './GithubActivity'
 
@@ -38,17 +38,20 @@ const TABS = [
   { id: 'overview', label: 'Overview' },
   { id: 'tasks', label: 'Tasks' },
   { id: 'updates', label: 'Updates' },
+  { id: 'chat', label: 'Client chat' },
   { id: 'github', label: 'GitHub Activity' },
   { id: 'assistant', label: 'AI Assistant' },
   { id: 'sharing', label: 'Sharing' },
 ]
 
 export function ProjectDetail({ projectId, tab = 'overview' }) {
-  const { projects, tasks, updates, sharing, updateTask } = useApp()
+  const { projects, tasks, updates, sharing, messages, updateTask, toggleMilestone, addMilestone, removeMilestone } = useApp()
   const { navigate } = useRouter()
   const project = projects.find((item) => item.id === projectId)
   const [taskOpen, setTaskOpen] = useState(false)
   const [editing, setEditing] = useState(null)
+  const [milestoneForTask, setMilestoneForTask] = useState('')
+  const [newMilestone, setNewMilestone] = useState('')
 
   if (!project) {
     return (
@@ -69,43 +72,50 @@ export function ProjectDetail({ projectId, tab = 'overview' }) {
   const projectUpdates = [...updates]
     .filter((update) => update.projectId === project.id)
     .sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt))
+  const projectMessages = messages.filter((item) => item.projectId === project.id)
+  const milestones = Array.isArray(project.milestones) ? project.milestones : []
+  const completedMilestones = milestones.filter((m) => m.done).length
   const overdue = projectTasks.filter((task) => isOverdue(task.due, task.status))
   const activeTab = TABS.some((item) => item.id === tab) ? tab : 'overview'
   const share = sharing[project.id]
 
   const openTask = (task) => {
-    setEditing(task)
-    setTaskOpen(true)
+    navigate(`/projects/${project.id}/tasks/${task.id}`)
   }
 
-  return (
-    <div className="page page--project">
-      <button type="button" className="back-link" onClick={() => navigate('/projects')}>
-        <ArrowLeft size={15} aria-hidden="true" /> All projects
-      </button>
+  const isChatTab = activeTab === 'chat'
 
-      <header className="project-head">
-        <div className={`project-head__mark project-head__mark--${project.accent}`} aria-hidden="true">
-          {project.name.slice(0, 2).toUpperCase()}
-        </div>
-        <div className="project-head__text">
-          <div className="project-head__title-line">
-            <h1 className="page-title">{project.name}</h1>
-            <Badge tone={PROJECT_TONE[project.status]} dot>{project.status}</Badge>
-            {share?.enabled && !share.revoked ? <Badge tone="blue"><Users size={11} aria-hidden="true" /> Shared</Badge> : null}
+  return (
+    <div className={`page page--project ${isChatTab ? 'page--project-chat' : ''}`}>
+      {!isChatTab ? (
+        <header className="project-head">
+          <div className={`project-head__mark project-head__mark--${project.accent}`} aria-hidden="true">
+            {project.logo ? (
+              <img src={project.logo} alt={`${project.client} logo`} className="project-head__logo" />
+            ) : (
+              project.name.slice(0, 2).toUpperCase()
+            )}
           </div>
-          <p className="page-head__desc">
-            {project.client} · Started {project.startDate} · Target {project.dueDate}
-          </p>
-        </div>
-        <div className="project-head__actions">
-          <Button variant="secondary" icon={Share2} onClick={() => navigate(`/projects/${project.id}/sharing`)}>Share</Button>
-          <Button variant="secondary" icon={Plus} onClick={() => { setEditing(null); setTaskOpen(true) }}>Task</Button>
-          <Button variant="primary" icon={FileText} onClick={() => navigate(`/updates/new?project=${project.id}`)}>
-            New update
-          </Button>
-        </div>
-      </header>
+          <div className="project-head__text">
+            <div className="project-head__title-line">
+              <h1 className="page-title">{project.name}</h1>
+              {project.category ? <Badge tone="blue">{project.category}</Badge> : null}
+              <Badge tone={PROJECT_TONE[project.status]} dot>{project.status}</Badge>
+              {share?.enabled && !share.revoked ? <Badge tone="blue"><Users size={11} aria-hidden="true" /> Shared</Badge> : null}
+            </div>
+            <p className="page-head__desc">
+              {project.client} · Started {project.startDate} · Target {project.dueDate}
+            </p>
+          </div>
+          <div className="project-head__actions">
+            <Button variant="secondary" icon={Share2} onClick={() => navigate(`/projects/${project.id}/sharing`)}>Share</Button>
+            <Button variant="secondary" icon={Plus} onClick={() => { setEditing(null); setTaskOpen(true) }}>Task</Button>
+            <Button variant="primary" icon={FileText} onClick={() => navigate(`/updates/new?project=${project.id}`)}>
+              New update
+            </Button>
+          </div>
+        </header>
+      ) : null}
 
       <div className="project-tabs" role="tablist" aria-label="Project sections">
         {TABS.map((item) => {
@@ -129,6 +139,7 @@ export function ProjectDetail({ projectId, tab = 'overview' }) {
               <span className="project-tab__label">
                 {item.label}
                 {item.id === 'tasks' ? <span className="project-tab__count">{stats.total}</span> : null}
+                {item.id === 'chat' && projectMessages.length > 0 ? <span className="project-tab__count">{projectMessages.length}</span> : null}
                 {item.id === 'updates' ? <span className="project-tab__count">{projectUpdates.length}</span> : null}
               </span>
             </button>
@@ -176,33 +187,101 @@ export function ProjectDetail({ projectId, tab = 'overview' }) {
                 <section className="card">
                   <SectionHeader
                     title="Milestones"
-                    description="Suggested delivery phases"
-                    action={<DemoTag>Illustrative</DemoTag>}
+                    description={
+                      milestones.length
+                        ? `${completedMilestones} of ${milestones.length} complete · Check off phases or add tasks under each`
+                        : 'Create milestones for this project, then check them off or add tasks under each.'
+                    }
                   />
-                  <ol className="milestones">
-                    {[
-                      { label: 'Discovery & scope', at: 12 },
-                      { label: 'Design system', at: 30 },
-                      { label: 'Core build', at: 62 },
-                      { label: 'QA & accessibility', at: 85 },
-                      { label: 'Launch', at: 100 },
-                    ].map((milestone) => {
-                      const state = percent >= milestone.at ? 'done' : percent >= milestone.at - 22 ? 'active' : 'todo'
-                      return (
-                        <li key={milestone.label} className={`milestone milestone--${state}`}>
-                          <span className="milestone__dot" aria-hidden="true">
-                            {state === 'done' ? <CheckCircle2 size={13} /> : null}
-                          </span>
-                          <span className="milestone__body">
-                            <span className="milestone__label">{milestone.label}</span>
-                            <span className="milestone__meta">
-                              {state === 'done' ? 'Complete' : state === 'active' ? 'In progress' : 'Not started'} · {milestone.at}% of scope
-                            </span>
-                          </span>
-                        </li>
-                      )
-                    })}
-                  </ol>
+                  {milestones.length === 0 ? (
+                    <p className="muted" style={{ fontSize: 13 }}>No milestones yet. Add your first milestone below.</p>
+                  ) : (
+                    <ol className="milestones">
+                      {milestones.map((milestone) => {
+                        const linked = projectTasks.filter((t) => t.milestoneId === milestone.id)
+                        const linkedDone = linked.filter((t) => t.status === 'Completed').length
+                        const isDone = Boolean(milestone.done)
+                        const state = isDone ? 'done' : linked.length > 0 ? 'active' : 'todo'
+                        return (
+                          <li key={milestone.id} className={`milestone milestone--${state}`}>
+                            <button
+                              type="button"
+                              className="milestone__dot"
+                              onClick={() => toggleMilestone(project.id, milestone.id)}
+                              aria-label={`${isDone ? 'Unmark' : 'Mark'} ${milestone.label} complete`}
+                              aria-pressed={isDone}
+                            >
+                              {isDone ? <CheckCircle2 size={13} aria-hidden="true" /> : null}
+                            </button>
+                            <div className="milestone__body">
+                              <div className="milestone__top">
+                                <span className="milestone__label">{milestone.label}</span>
+                                <div className="milestone__btns">
+                                  <button
+                                    type="button"
+                                    className="milestone__add-task"
+                                    onClick={() => {
+                                      setEditing(null)
+                                      setMilestoneForTask(milestone.id)
+                                      setTaskOpen(true)
+                                    }}
+                                  >
+                                    <Plus size={12} aria-hidden="true" /> Task
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="milestone__remove"
+                                    onClick={() => removeMilestone(project.id, milestone.id)}
+                                    aria-label={`Remove milestone ${milestone.label}`}
+                                  >
+                                    ×
+                                  </button>
+                                </div>
+                              </div>
+                              <span className="milestone__meta">
+                                {isDone ? 'Complete' : linked.length ? 'In progress' : 'Not started'}
+                                {linked.length ? ` · ${linkedDone}/${linked.length} tasks done` : ' · No tasks yet'}
+                              </span>
+                              {linked.length > 0 ? (
+                                <div className="milestone__tasks">
+                                  {linked.map((t) => (
+                                    <button
+                                      key={t.id}
+                                      type="button"
+                                      className={`milestone__task-pill ${t.status === 'Completed' ? 'is-done' : ''}`}
+                                      onClick={() => openTask(t)}
+                                    >
+                                      {t.title}
+                                    </button>
+                                  ))}
+                                </div>
+                              ) : null}
+                            </div>
+                          </li>
+                        )
+                      })}
+                    </ol>
+                  )}
+                  <form
+                    className="milestone-add"
+                    onSubmit={(event) => {
+                      event.preventDefault()
+                      if (!newMilestone.trim()) return
+                      addMilestone(project.id, newMilestone)
+                      setNewMilestone('')
+                    }}
+                  >
+                    <input
+                      className="input"
+                      value={newMilestone}
+                      onChange={(event) => setNewMilestone(event.target.value)}
+                      placeholder="Add a milestone phase…"
+                      aria-label="New milestone name"
+                    />
+                    <Button variant="secondary" size="sm" type="submit" icon={Plus} disabled={!newMilestone.trim()}>
+                      Add
+                    </Button>
+                  </form>
                 </section>
 
                 <section className="card">
@@ -372,6 +451,12 @@ export function ProjectDetail({ projectId, tab = 'overview' }) {
             </div>
           ) : null}
 
+          {activeTab === 'chat' ? (
+            <div className="card card--flush client-assistant project-chat-full">
+              <ProjectChat project={project} role="developer" />
+            </div>
+          ) : null}
+
           {activeTab === 'github' ? <GithubActivity projectId={project.id} embedded /> : null}
 
           {activeTab === 'assistant' ? (
@@ -407,9 +492,13 @@ export function ProjectDetail({ projectId, tab = 'overview' }) {
 
       <TaskDialog
         open={taskOpen}
-        onClose={() => setTaskOpen(false)}
+        onClose={() => {
+          setTaskOpen(false)
+          setMilestoneForTask('')
+        }}
         task={editing}
         defaultProjectId={project.id}
+        defaultMilestoneId={milestoneForTask}
       />
     </div>
   )
