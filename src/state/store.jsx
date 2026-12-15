@@ -1,22 +1,47 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import {
-  notificationsSeed,
-  projectsSeed,
-  sharingSeed,
-  tasksSeed,
-  updatesSeed,
-} from '../data/mock'
 
 const AppContext = createContext(null)
 
 const THEME_KEY = 'tusk-theme'
+const ACCOUNTS_KEY = 'tusk-accounts'
+const SESSION_KEY = 'tusk-session'
+
+function readJSON(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key)
+    return raw ? JSON.parse(raw) : fallback
+  } catch {
+    return fallback
+  }
+}
+
+function writeJSON(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value))
+  } catch {
+    /* storage can be unavailable in private mode */
+  }
+}
+
+function workspaceKey(email) {
+  return `tusk-workspace:${String(email || '').toLowerCase()}`
+}
+
+function emptyWorkspace() {
+  return { projects: [], tasks: [], updates: [], sharing: {}, notifications: [] }
+}
+
+function normalizeEmail(email) {
+  return String(email || '').trim().toLowerCase()
+}
 
 export function AppProvider({ children }) {
-  const [projects, setProjects] = useState(projectsSeed)
-  const [tasks, setTasks] = useState(tasksSeed)
-  const [updates, setUpdates] = useState(updatesSeed)
-  const [sharing, setSharing] = useState(sharingSeed)
-  const [notifications, setNotifications] = useState(notificationsSeed)
+  const [session, setSession] = useState(() => readJSON(SESSION_KEY, null))
+  const [projects, setProjects] = useState([])
+  const [tasks, setTasks] = useState([])
+  const [updates, setUpdates] = useState([])
+  const [sharing, setSharing] = useState({})
+  const [notifications, setNotifications] = useState([])
   const [toasts, setToasts] = useState([])
   const [theme, setThemeState] = useState(() => {
     try {
@@ -25,13 +50,7 @@ export function AppProvider({ children }) {
       return 'system'
     }
   })
-  const [profile, setProfile] = useState({
-    name: 'Maya Okafor',
-    email: 'maya@tusk.dev',
-    role: 'Full-stack developer',
-    location: 'Lisbon, Portugal',
-    timezone: 'Europe/Lisbon · GMT+0',
-  })
+  const [profile, setProfile] = useState(null)
   const [preferences, setPreferences] = useState({
     compactSidebar: false,
     weekStartsMonday: true,
@@ -41,6 +60,7 @@ export function AppProvider({ children }) {
     weeklySummary: false,
   })
   const timers = useRef(new Map())
+  const hydratedFor = useRef(null)
 
   useEffect(() => {
     const root = document.documentElement
@@ -62,7 +82,7 @@ export function AppProvider({ children }) {
     const id = `toast-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`
     setToasts((current) => [...current, { id, message, tone, detail }])
     const timer = setTimeout(() => {
-      setToasts((current) => current.filter((item) => item.id !== id))
+      setToasts((current) => [...current.filter((item) => item.id !== id)])
       timers.current.delete(id)
     }, 3600)
     timers.current.set(id, timer)
@@ -72,6 +92,130 @@ export function AppProvider({ children }) {
     clearTimeout(timers.current.get(id))
     timers.current.delete(id)
     setToasts((current) => current.filter((item) => item.id !== id))
+  }, [])
+
+  const applyWorkspace = useCallback((email, savedProfile) => {
+    const data = { ...emptyWorkspace(), ...(readJSON(workspaceKey(email), {})) }
+    setProjects(Array.isArray(data.projects) ? data.projects : [])
+    setTasks(Array.isArray(data.tasks) ? data.tasks : [])
+    setUpdates(Array.isArray(data.updates) ? data.updates : [])
+    setSharing(data.sharing && typeof data.sharing === 'object' ? data.sharing : {})
+    setNotifications(Array.isArray(data.notifications) ? data.notifications : [])
+    if (savedProfile) {
+      setProfile(savedProfile.profile ?? null)
+      if (savedProfile.preferences) setPreferences(savedProfile.preferences)
+      if (savedProfile.theme) setThemeState(savedProfile.theme)
+    }
+    hydratedFor.current = normalizeEmail(email)
+  }, [])
+
+  useEffect(() => {
+    if (!session?.email) {
+      hydratedFor.current = null
+      setProfile(null)
+      setProjects([])
+      setTasks([])
+      setUpdates([])
+      setSharing({})
+      setNotifications([])
+      return
+    }
+    const accounts = readJSON(ACCOUNTS_KEY, [])
+    const account = accounts.find((item) => normalizeEmail(item.email) === normalizeEmail(session.email))
+    if (!account) {
+      writeJSON(SESSION_KEY, null)
+      setSession(null)
+      return
+    }
+    applyWorkspace(account.email, account)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session?.email])
+
+  useEffect(() => {
+    if (!session?.email || hydratedFor.current !== normalizeEmail(session.email)) return
+    writeJSON(workspaceKey(session.email), { projects, tasks, updates, sharing, notifications })
+  }, [projects, tasks, updates, sharing, notifications, session])
+
+  useEffect(() => {
+    if (!session?.email || !profile) return
+    const accounts = readJSON(ACCOUNTS_KEY, [])
+    writeJSON(
+      ACCOUNTS_KEY,
+      accounts.map((item) =>
+        normalizeEmail(item.email) === normalizeEmail(session.email)
+          ? { ...item, profile, preferences, theme }
+          : item,
+      ),
+    )
+  }, [profile, preferences, theme, session])
+
+  const persistSession = useCallback((account) => {
+    const next = { email: account.email, name: account.profile.name, signedInAt: new Date().toISOString() }
+    writeJSON(SESSION_KEY, next)
+    setSession(next)
+  }, [])
+
+  const register = useCallback(
+    ({ name, email, password }) => {
+      const cleanName = name.trim()
+      const cleanEmail = normalizeEmail(email)
+      if (!cleanName) return { error: 'Enter your name.' }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) return { error: 'Enter a valid email address.' }
+      if (!password || password.length < 6) return { error: 'Use at least 6 characters for the password.' }
+      const accounts = readJSON(ACCOUNTS_KEY, [])
+      if (accounts.some((item) => normalizeEmail(item.email) === cleanEmail)) {
+        return { error: 'An account with this email already exists. Try login instead.' }
+      }
+      const account = {
+        email: cleanEmail,
+        password,
+        createdAt: new Date().toISOString(),
+        profile: {
+          name: cleanName,
+          email: cleanEmail,
+          role: 'Developer',
+          location: '',
+          timezone: 'Europe/Lisbon · GMT+0',
+        },
+        preferences: {
+          compactSidebar: false,
+          weekStartsMonday: true,
+          emailDigest: true,
+          taskAlerts: true,
+          clientUpdates: true,
+          weeklySummary: false,
+        },
+        theme: 'system',
+      }
+      writeJSON(ACCOUNTS_KEY, [...accounts, account])
+      const data = readJSON(workspaceKey(cleanEmail), null)
+      if (!data) writeJSON(workspaceKey(cleanEmail), emptyWorkspace())
+      persistSession(account)
+      toast('Account created', 'success', `Welcome, ${cleanName.split(' ')[0]}. Your workspace is empty and ready.`)
+      return { account }
+    },
+    [persistSession, toast],
+  )
+
+  const login = useCallback(
+    ({ email, password }) => {
+      const cleanEmail = normalizeEmail(email)
+      const accounts = readJSON(ACCOUNTS_KEY, [])
+      const account = accounts.find((item) => normalizeEmail(item.email) === cleanEmail)
+      if (!account) return { error: 'No account found for this email. Register first.' }
+      if (account.password !== password) return { error: 'Incorrect password. Try again.' }
+      persistSession(account)
+      toast('Welcome back', 'success', account.profile.name)
+      return { account }
+    },
+    [persistSession, toast],
+  )
+
+  const logout = useCallback(() => {
+    writeJSON(SESSION_KEY, null)
+    setSession(null)
+    setProfile(null)
+    hydratedFor.current = null
   }, [])
 
   const createTask = useCallback(
@@ -115,11 +259,13 @@ export function AppProvider({ children }) {
 
   const createProject = useCallback(
     (values) => {
-      const id = values.name
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/(^-|-$)/g, '')
-        .slice(0, 24) || `project-${Date.now()}`
+      const baseId =
+        values.name
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/(^-|-$)/g, '')
+          .slice(0, 24) || `project-${Date.now()}`
+      const id = projects.some((item) => item.id === baseId) ? `${baseId}-${Date.now().toString().slice(-6)}` : baseId
       const project = {
         id,
         name: values.name.trim(),
@@ -129,7 +275,7 @@ export function AppProvider({ children }) {
         health: 'on-track',
         accent: 'indigo',
         repo: values.repo
-          ? { name: values.repo, branch: 'main', connected: true, lastSynced: 'Sample data' }
+          ? { name: values.repo, branch: 'main', connected: true, lastSynced: 'Demo record' }
           : { name: null, branch: null, connected: false, lastSynced: null },
         shared: false,
         sharedWith: null,
@@ -140,10 +286,23 @@ export function AppProvider({ children }) {
         notes: '',
       }
       setProjects((current) => [project, ...current])
+      setSharing((current) => ({
+        ...current,
+        [id]: {
+          enabled: false,
+          link: `https://share.tusk.local/s/${id}`,
+          passcode: false,
+          passcodeValue: '',
+          expires: '30 days',
+          clientAccount: false,
+          viewOnly: true,
+          revoked: false,
+        },
+      }))
       toast('Project created', 'success', project.name)
       return project
     },
-    [toast],
+    [projects, toast],
   )
 
   const addUpdate = useCallback(
@@ -161,7 +320,7 @@ export function AppProvider({ children }) {
         githubRefs: values.githubRefs,
         attachments: values.attachments,
         status,
-        author: profile.name,
+        author: profile?.name ?? 'You',
         createdAt: now,
         updatedAt: now,
         publishedAt: status === 'published' ? now : null,
@@ -174,7 +333,7 @@ export function AppProvider({ children }) {
       )
       return update
     },
-    [profile.name, toast],
+    [profile, toast],
   )
 
   const editUpdate = useCallback(
@@ -219,6 +378,11 @@ export function AppProvider({ children }) {
 
   const value = useMemo(
     () => ({
+      session,
+      isAuthenticated: Boolean(session?.email && profile),
+      register,
+      login,
+      logout,
       projects,
       tasks,
       updates,
@@ -244,13 +408,17 @@ export function AppProvider({ children }) {
       markNotificationRead,
     }),
     [
+      session,
+      profile,
+      register,
+      login,
+      logout,
       projects,
       tasks,
       updates,
       sharing,
       notifications,
       toasts,
-      profile,
       preferences,
       theme,
       toast,

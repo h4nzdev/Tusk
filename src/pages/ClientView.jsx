@@ -8,7 +8,6 @@ import {
   Sparkles,
 } from 'lucide-react'
 import { GithubIcon } from '../components/GithubIcon.jsx'
-import { repos } from '../data/mock'
 import { useApp } from '../state/store'
 import { useRouter } from '../lib/router'
 import {
@@ -47,7 +46,7 @@ export function ClientView({ projectId }) {
   const published = updates
     .filter((update) => update.projectId === project.id && update.status === 'published')
     .sort((a, b) => new Date(b.publishedAt) - new Date(a.publishedAt))
-  const repo = repos.find((item) => item.projectId === project.id)
+  const repo = project.repo?.connected && project.repo?.name ? { name: project.repo.name, pulls: [], commits: [] } : null
   const settings = sharing[project.id]
   const shareOn = settings?.enabled && !settings.revoked
   const lastUpdated = published[0]?.publishedAt

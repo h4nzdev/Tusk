@@ -6,6 +6,7 @@ import { Sidebar, MobileDrawer, MobileNav } from './components/Sidebar'
 import { Topbar } from './components/Topbar'
 import { CommandPalette } from './components/CommandPalette'
 import { ToastStack, EmptyState } from './components/ui'
+import { AuthScreen } from './components/AuthScreen'
 import { Overview } from './pages/Overview'
 import { Projects } from './pages/Projects'
 import { ProjectDetail } from './pages/ProjectDetail'
@@ -38,7 +39,7 @@ function useMediaQuery(query) {
 
 function Workspace() {
   const { path, segments, query, navigate } = useRouter()
-  const { preferences, setPreferences, toasts, dismissToast } = useApp()
+  const { preferences, setPreferences, toasts, dismissToast, isAuthenticated } = useApp()
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const isMobile = useMediaQuery('(max-width: 900px)')
@@ -63,9 +64,18 @@ function Workspace() {
   const [root, second, third] = segments
   const isClientView = root === 'client'
 
+  if (!isAuthenticated && !isClientView) {
+    return (
+      <>
+        <AuthScreen />
+        <ToastStack toasts={toasts} onDismiss={dismissToast} />
+      </>
+    )
+  }
+
   let page = null
   if (isClientView) {
-    page = <ClientView projectId={second ?? 'northwind'} />
+    page = <ClientView projectId={second ?? ''} />
   } else if (!root || root === 'overview') {
     page = <Overview />
   } else if (root === 'projects') {
@@ -101,6 +111,15 @@ function Workspace() {
     return (
       <>
         {page}
+        <ToastStack toasts={toasts} onDismiss={dismissToast} />
+      </>
+    )
+  }
+
+  if (!isAuthenticated) {
+    return (
+      <>
+        <AuthScreen />
         <ToastStack toasts={toasts} onDismiss={dismissToast} />
       </>
     )

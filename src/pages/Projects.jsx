@@ -188,9 +188,9 @@ export function Projects() {
           <EmptyState
             key="empty"
             icon={FolderClosed}
-            title="No projects match those filters"
-            description="Try a different search term or clear the status filter."
-            action={<Button variant="secondary" onClick={() => { setQuery(''); setFilter('All') }}>Clear filters</Button>}
+            title={projects.length===0 ? "No projects yet" : "No projects match those filters"}
+            description={projects.length===0 ? "Create your first project to add tasks, updates and sharing." : "Try a different search term or clear the status filter."}
+            action={projects.length===0 ? (<Button variant="primary" onClick={() => setModalOpen(true)}>Create project</Button>) : (<Button variant="secondary" onClick={() => { setQuery(''); setFilter('All') }}>Clear filters</Button>)}
           />
         ) : (
           <motion.div className="project-grid" layout key="grid">

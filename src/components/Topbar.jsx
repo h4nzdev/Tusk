@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { useApp } from '../state/store'
 import { Avatar, Badge, IconButton } from './ui'
+import { initialsForName } from '../lib/derive'
 
 function useOutsideClose(open, onClose) {
   const ref = useRef(null)
@@ -34,7 +35,7 @@ function useOutsideClose(open, onClose) {
 }
 
 export function Topbar({ navigate, onOpenSearch, onOpenMenu, isMobile }) {
-  const { notifications, markAllNotificationsRead, markNotificationRead, profile } = useApp()
+  const { notifications, markAllNotificationsRead, markNotificationRead, profile, logout, projects } = useApp()
   const [bellOpen, setBellOpen] = useState(false)
   const [profileOpen, setProfileOpen] = useState(false)
   const bellRef = useOutsideClose(bellOpen, () => setBellOpen(false))
@@ -85,7 +86,7 @@ export function Topbar({ navigate, onOpenSearch, onOpenMenu, isMobile }) {
                   ) : null}
                 </div>
                 <ul className="notif-list">
-                  {notifications.map((item) => (
+                  {notifications.length===0 ? (<li><p className="muted" style={{padding:'12px'}}>No notifications yet.</p></li>) : notifications.map((item) => (
                     <li key={item.id}>
                       <button
                         type="button"
@@ -107,7 +108,7 @@ export function Topbar({ navigate, onOpenSearch, onOpenMenu, isMobile }) {
                   ))}
                 </ul>
                 <div className="popover__foot">
-                  <span className="muted">Notifications are mock data.</span>
+                  <span className="muted">Saved locally in this browser.</span>
                 </div>
               </motion.div>
             ) : null}
@@ -122,7 +123,7 @@ export function Topbar({ navigate, onOpenSearch, onOpenMenu, isMobile }) {
             aria-expanded={profileOpen}
             aria-label="Account menu"
           >
-            <Avatar person={{ initials: 'MO', tone: 'blue', name: profile.name }} size={30} />
+            <Avatar person={{ initials: initialsForName(profile?.name), tone: 'blue', name: profile.name }} size={30} />
             <ChevronDown size={13} aria-hidden="true" className="profile-trigger__chev" />
           </button>
           <AnimatePresence>
@@ -135,7 +136,7 @@ export function Topbar({ navigate, onOpenSearch, onOpenMenu, isMobile }) {
                 transition={{ duration: 0.16 }}
               >
                 <div className="profile-card">
-                  <Avatar person={{ initials: 'MO', tone: 'blue', name: profile.name }} size={38} />
+                  <Avatar person={{ initials: initialsForName(profile?.name), tone: 'blue', name: profile.name }} size={38} />
                   <span>
                     <span className="profile-card__name">{profile.name}</span>
                     <span className="profile-card__email">{profile.email}</span>
@@ -151,10 +152,11 @@ export function Topbar({ navigate, onOpenSearch, onOpenMenu, isMobile }) {
                 <button
                   type="button"
                   className="menu-item"
-                  onClick={() => { navigate('/client/northwind'); setProfileOpen(false) }}
+                  onClick={() => { navigate(projects[0] ? '/client/'+projects[0].id : '/projects'); setProfileOpen(false) }}
                 >
                   <ExternalLink size={15} aria-hidden="true" /> Preview client view
                 </button>
+                <button type="button" className="menu-item" onClick={() => { logout(); setProfileOpen(false) }}>Sign out</button>
                 <div className="popover__separator" />
                 <div className="popover__foot popover__foot--split">
                   <span className="muted">Demo workspace</span>

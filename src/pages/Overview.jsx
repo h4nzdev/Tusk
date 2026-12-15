@@ -46,7 +46,7 @@ function StatCard({ icon: Icon, label, value, suffix, note, tone, to, onNavigate
 }
 
 export function Overview() {
-  const { projects, tasks, updates } = useApp()
+  const { projects, tasks, updates, profile } = useApp()
   const { navigate } = useRouter()
   const [taskOpen, setTaskOpen] = useState(false)
   const rootRef = useRef(null)
@@ -59,6 +59,7 @@ export function Overview() {
   const recentUpdates = [...updates]
     .sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt))
     .slice(0, 3)
+  const commits = []
   const upcoming = sortByDue(open).slice(0, 5)
 
   const attention = projects
@@ -105,24 +106,22 @@ export function Overview() {
     month: 'long',
   })
 
+  const firstName = profile?.name?.trim().split(/\s+/)[0]
+  const person = profile ? assignee('me', profile) : null
+  const hasProjects = projects.length > 0
+
   return (
     <div className="page" ref={rootRef}>
       <header className="page-head">
         <div className="page-head__text">
           <p className="eyebrow">{today} · All times local</p>
-          <h1 className="page-title">{greeting()}, Maya</h1>
+          <h1 className="page-title">{greeting()}{firstName ? `, ${firstName}` : ''}</h1>
           <p className="page-head__desc">
-            {activeProjects.length} active client projects. {overdue.length} task
-            {overdue.length === 1 ? '' : 's'} {overdue.length === 1 ? 'needs' : 'need'} attention and {recentUpdates.length} updates were touched recently.
+            {activeProjects.length} active client projects. {overdue.length} task{overdue.length === 1 ? '' : 's'} {overdue.length === 1 ? 'needs' : 'need'} attention and {recentUpdates.length} updates were touched recently.
           </p>
         </div>
         <div className="page-head__actions">
-          <Button variant="secondary" icon={FileText} onClick={() => navigate('/updates/new')}>
-            Write update
-          </Button>
-          <Button variant="primary" icon={Plus} onClick={() => setTaskOpen(true)}>
-            New task
-          </Button>
+            {hasProjects ? (<><Button variant="secondary" icon={FileText} onClick={() => navigate('/updates/new')}>Write update</Button><Button variant="primary" icon={Plus} onClick={() => setTaskOpen(true)}>New task</Button></>) : (<Button variant="primary" icon={Plus} onClick={() => navigate('/projects')}>Create project</Button>)}
         </div>
       </header>
 
@@ -205,7 +204,9 @@ export function Overview() {
               description="Next deadlines across open tasks"
               action={<button type="button" className="link-btn" onClick={() => navigate('/tasks')}>Open tasks</button>}
             />
-            {upcoming.length === 0 ? (
+            {projects.length === 0 ? (
+              <EmptyState icon={FolderClosed} title="Create your first project" description="Tasks, updates and sharing need a project. Start by creating one." compact action={<Button variant="primary" onClick={() => navigate('/projects')}>Create project</Button>} />
+            ) : upcoming.length === 0 ? (
               <EmptyState title="No open tasks" description="Create a task to get started." compact />
             ) : (
               <ul className="mini-tasks">
@@ -223,7 +224,7 @@ export function Overview() {
                           </span>
                         </span>
                         <span className={`mini-task__due ${due.tone === 'red' ? 'is-overdue' : ''}`}>{due.label}</span>
-                        <Avatar person={assignee(task.assignee)} size={22} />
+                        <Avatar person={person} size={22} />
                       </button>
                     </li>
                   )
@@ -238,7 +239,7 @@ export function Overview() {
               description="Completed tasks per project"
               action={<DemoTag>Live mock state</DemoTag>}
             />
-            <ul className="portfolio">
+            {activeProjects.length===0 ? (<p className="muted">No active projects yet.</p>) : (<ul className="portfolio">
               {activeProjects.map((project) => {
                 const stats = taskStats(tasksForProject(tasks, project.id))
                 const percent = projectProgress(tasks, project)
@@ -257,7 +258,7 @@ export function Overview() {
                   </li>
                 )
               })}
-            </ul>
+            </ul>)}
           </section>
         </div>
 
@@ -268,7 +269,7 @@ export function Overview() {
               description="Drafts and client-visible notes"
               action={<button type="button" className="link-btn" onClick={() => navigate('/updates')}>View all</button>}
             />
-            <ul className="update-mini">
+            {recentUpdates.length===0 ? (<p className="muted">No updates yet. Write an update to share progress.</p>) : (<ul className="update-mini">
               {recentUpdates.map((update) => {
                 const project = projects.find((item) => item.id === update.projectId)
                 return (
@@ -288,7 +289,7 @@ export function Overview() {
                   </li>
                 )
               })}
-            </ul>
+            </ul>)}
           </section>
 
           <section className="card js-reveal">
@@ -297,21 +298,21 @@ export function Overview() {
               description="Commits across connected repos"
               action={<button type="button" className="link-btn" onClick={() => navigate('/github')}>Open activity</button>}
             />
-            <ul className="commit-mini">
-              {[
-                { repo: 'halcyon/northwind-storefront', message: 'refactor(cart): session-backed storage', meta: 'a91f2c3 · 2h ago' },
-                { repo: 'atlas-cu/mobile-app', message: 'chore(tokens): remove legacy card colours', meta: '7bd41aa · Yesterday' },
-                { repo: 'ridge-logistics/dashboard', message: 'chore: scaffold dashboard workspace', meta: '5b10cc2 · 3d ago' },
-              ].map((commit) => (
-                <li key={commit.meta} className="commit-mini__item">
-                  <span className="commit-mini__icon"><GitCommitHorizontal size={14} aria-hidden="true" /></span>
+            {commits.length === 0 ? (
+              <p className="muted">No repository commits yet. Connect a repo in a project to see activity. GitHub sync is mock-only.</p>
+            ) : (
+              <ul className="commit-mini">
+                {commits.map((commit) => (
+                  <li key={commit.meta} className="commit-mini__item">
+                    <span className="commit-mini__icon"><GitCommitHorizontal size={14} aria-hidden="true" /></span>
                   <span className="commit-mini__body">
                     <span className="commit-mini__msg">{commit.message}</span>
                     <span className="commit-mini__meta">{commit.repo} · {commit.meta}</span>
                   </span>
                 </li>
               ))}
-            </ul>
+              </ul>
+            )}
             <p className="card__footnote">Sample repository data. No GitHub connection is active.</p>
           </section>
 
@@ -328,7 +329,7 @@ export function Overview() {
             </p>
             <div className="assist-preview__actions">
               <Button variant="primary" onClick={() => navigate('/assistant')}>Open assistant</Button>
-              <Button variant="ghost" onClick={() => navigate('/projects/northwind/assistant')}>Try on Northwind</Button>
+              <Button variant="ghost" onClick={() => navigate(hasProjects ? `/projects/${projects[0].id}/assistant` : '/projects')}>{hasProjects ? `Try on ${projects[0].name}` : 'Create a project'}</Button>
             </div>
           </motion.section>
         </div>

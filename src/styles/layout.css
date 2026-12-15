@@ -100,9 +100,9 @@
   width: 34px;
   height: 34px;
   border-radius: 11px;
-  background: linear-gradient(160deg, #1f1f24, #33333b);
-  color: var(--brand-mark);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 4px 12px -6px rgba(0, 0, 0, 0.5);
+  background: linear-gradient(160deg, #13203a, #1f4fd6);
+  color: #dce8ff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 6px 14px -8px rgba(19, 32, 58, 0.7);
   flex-shrink: 0;
 }
 
@@ -376,6 +376,13 @@
 
 .topbar__right {
   gap: 6px;
+}
+
+.topbar__workspace-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  letter-spacing: -0.01em;
 }
 
 .crumbs {

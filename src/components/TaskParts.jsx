@@ -1,27 +1,28 @@
 import { useEffect, useState } from 'react'
 import { Circle, CircleDot, Trash2 } from 'lucide-react'
 import { GithubIcon } from './GithubIcon.jsx'
-import { priorities, taskStatuses, team } from '../data/mock'
-import { assignee, dueState, formatDue, isOverdue, PRIORITY_TONE, STATUS_TONE } from '../lib/derive'
+import { priorities, taskStatuses } from '../data/mock'
+import { assignee, dueState, formatDue, initialsForName, isOverdue, PRIORITY_TONE, STATUS_TONE } from '../lib/derive'
 import { useApp } from '../state/store'
 import { Avatar, Badge, Button, Field, Modal, Select } from './ui'
 
-function emptyForm(projectId) {
+function emptyForm(projectId, profile, projects) {
+  const firstProjectId = projectId ?? projects?.[0]?.id ?? ''
   return {
     title: '',
     description: '',
-    projectId: projectId ?? 'northwind',
+    projectId: firstProjectId,
     status: 'To do',
     priority: 'Medium',
-    assignee: 'u-maya',
+    assignee: profile?.email ?? 'me',
     due: new Date().toISOString().slice(0, 10),
     github: '',
   }
 }
 
 export function TaskDialog({ open, onClose, task, defaultProjectId }) {
-  const { projects, createTask, updateTask, deleteTask, toast } = useApp()
-  const [form, setForm] = useState(() => emptyForm(defaultProjectId))
+  const { projects, createTask, updateTask, deleteTask, toast, profile } = useApp()
+  const [form, setForm] = useState(() => emptyForm(defaultProjectId, profile, projects))
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -39,8 +40,9 @@ export function TaskDialog({ open, onClose, task, defaultProjectId }) {
         github: task.github?.ref ?? '',
       })
     } else {
-      setForm(emptyForm(defaultProjectId))
+      setForm(emptyForm(defaultProjectId, profile, projects))
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, task, defaultProjectId])
 
   const set = (key) => (event) => setForm((current) => ({ ...current, [key]: event.target.value }))
@@ -49,6 +51,10 @@ export function TaskDialog({ open, onClose, task, defaultProjectId }) {
     event.preventDefault()
     if (!form.title.trim()) {
       setError('Give the task a title before saving.')
+      return
+    }
+    if (!form.projectId) {
+      setError('Create a project first, then add a task to it.')
       return
     }
     const payload = {
@@ -128,7 +134,7 @@ export function TaskDialog({ open, onClose, task, defaultProjectId }) {
               id="task-assignee"
               value={form.assignee}
               onChange={(value) => setForm((current) => ({ ...current, assignee: value }))}
-              options={team.map((member) => ({ value: member.id, label: member.name }))}
+              options={profile ? [{ value: profile.email, label: profile.name }] : [{ value: 'me', label: 'You' }]}
             />
           </Field>
           <Field label="Status" htmlFor="task-status">
@@ -187,7 +193,8 @@ export function TaskStatusSelect({ task, onChange, compact = false }) {
 }
 
 export function TaskRow({ task, project, onOpen, onStatusChange, dense = false }) {
-  const person = assignee(task.assignee)
+  const { profile } = useApp()
+  const person = assignee(task.assignee, profile)
   const due = dueState(task)
   const overdue = isOverdue(task.due, task.status)
   return (

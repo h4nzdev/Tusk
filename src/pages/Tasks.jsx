@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { CircleCheck, Plus, Search } from 'lucide-react'
 import { GithubIcon } from '../components/GithubIcon.jsx'
-import { tasksSeed } from '../data/mock'
+
 import { useApp } from '../state/store'
 import { useRouter } from '../lib/router'
 import {
@@ -18,7 +18,8 @@ import { Avatar, Badge, Button, EmptyState, Segmented, Select } from '../compone
 import { TaskDialog, TaskRow, TaskStatusSelect } from '../components/TaskParts'
 
 function BoardCard({ task, project, onOpen, onStatusChange }) {
-  const person = assignee(task.assignee)
+  const { profile } = useApp()
+  const person = assignee(task.assignee, profile)
   const overdue = isOverdue(task.due, task.status)
   return (
     <motion.article
@@ -59,7 +60,7 @@ function BoardCard({ task, project, onOpen, onStatusChange }) {
 }
 
 export function Tasks() {
-  const { tasks, projects, updateTask } = useApp()
+  const { tasks, projects, updateTask, profile } = useApp()
   const { query, navigate } = useRouter()
   const [search, setSearch] = useState(query.search ?? '')
   const [projectFilter, setProjectFilter] = useState(query.project ?? 'all')
@@ -140,7 +141,7 @@ export function Tasks() {
           <p className="eyebrow">Delivery</p>
           <h1 className="page-title">Tasks</h1>
           <p className="page-head__desc">
-            {tasksSeed.length} seeded tasks · changes persist for this browser session only.
+            {tasks.length} tasks in this workspace. Changes are saved in this browser.
           </p>
         </div>
         <div className="page-head__actions">
@@ -226,9 +227,9 @@ export function Tasks() {
       {filtered.length === 0 ? (
         <EmptyState
           icon={CircleCheck}
-          title="No tasks match"
-          description="Try clearing the filters or search for something else."
-          action={<Button variant="secondary" onClick={clearFilters}>Clear filters</Button>}
+          title={tasks.length === 0 ? 'No tasks yet' : 'No tasks match'}
+          description={tasks.length === 0 ? 'Create a project first, then add your first task.' : 'Try clearing the filters or search for something else.'}
+          action={tasks.length === 0 ? (<Button variant="primary" onClick={() => navigate('/projects')}>Create a project</Button>) : (<Button variant="secondary" onClick={clearFilters}>Clear filters</Button>)}
         />
       ) : view === 'list' ? (
         <div className="task-groups">

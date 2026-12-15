@@ -3,15 +3,17 @@ import { ShieldCheck, Users } from 'lucide-react'
 import { useApp } from '../state/store'
 import { useRouter } from '../lib/router'
 import { SharePanel } from '../components/SharePanel'
-import { Badge, DemoTag } from '../components/ui'
+import { Badge, Button, DemoTag, EmptyState } from '../components/ui'
+import { Share2 } from 'lucide-react'
 
 export function Sharing() {
   const { projects, sharing } = useApp()
-  const { query } = useRouter()
+  const { query, navigate } = useRouter()
   const [projectId, setProjectId] = useState(
-    query.project && projects.some((project) => project.id === query.project) ? query.project : projects[0].id,
+    query.project && projects.some((project) => project.id === query.project) ? query.project : (projects[0]?.id ?? ''),
   )
 
+  if (projects.length===0) return (<div className="page"><EmptyState icon={Share2} title="No projects to share" description="Create a project first, then you can share a client preview link." action={<Button variant="primary" onClick={() => navigate('/projects')}>Create a project</Button>} /></div>)
   return (
     <div className="page">
       <header className="page-head">

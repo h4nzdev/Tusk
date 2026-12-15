@@ -68,7 +68,7 @@ function isActive(path, to) {
   return path === to || path.startsWith(`${to}/`)
 }
 
-function NavList({ path, navigate, collapsed, onNavigate }) {
+function NavList({ path, navigate, collapsed, onNavigate, openTaskCount }) {
   return NAV.map((group) => (
     <div className="sidebar__group" key={group.label}>
       {collapsed ? (
@@ -100,7 +100,7 @@ function NavList({ path, navigate, collapsed, onNavigate }) {
                 ) : null}
                 <item.icon size={17} strokeWidth={2} aria-hidden="true" className="nav-item__icon" />
                 {collapsed ? null : <span className="nav-item__label">{item.label}</span>}
-                {!collapsed && item.to === '/tasks' ? <span className="nav-item__count">3</span> : null}
+                {!collapsed && item.to === '/tasks' && openTaskCount > 0 ? <span className="nav-item__count">{openTaskCount}</span> : null}
               </button>
             </li>
           )
@@ -111,6 +111,11 @@ function NavList({ path, navigate, collapsed, onNavigate }) {
 }
 
 export function Sidebar({ collapsed, onToggle, path, navigate }) {
+  const { tasks, profile } = useApp()
+  const openTaskCount = tasks.filter((task) => task.status !== 'Completed').length
+  const workspaceInitials = profile?.name
+    ? profile.name.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join('').toUpperCase()
+    : 'TS'
   return (
     <aside className={`sidebar ${collapsed ? 'is-collapsed' : ''}`} aria-label="Primary">
       <div className="sidebar__top">
@@ -129,7 +134,7 @@ export function Sidebar({ collapsed, onToggle, path, navigate }) {
       </div>
 
       <nav className="sidebar__scroll">
-        <NavList path={path} navigate={navigate} collapsed={collapsed} />
+        <NavList path={path} navigate={navigate} collapsed={collapsed} openTaskCount={openTaskCount} />
       </nav>
 
       <div className="sidebar__footer">
@@ -147,9 +152,9 @@ export function Sidebar({ collapsed, onToggle, path, navigate }) {
         </button>
         {collapsed ? null : (
           <div className="sidebar__workspace">
-            <span className="sidebar__workspace-avatar">TS</span>
+            <span className="sidebar__workspace-avatar">{workspaceInitials}</span>
             <span className="sidebar__workspace-text">
-              <span className="sidebar__workspace-name">Tusk Studio</span>
+              <span className="sidebar__workspace-name">{profile?.name ?? 'Your workspace'}</span>
               <span className="sidebar__workspace-meta">Solo workspace</span>
             </span>
             <span className="sidebar__plan">Free</span>
@@ -190,6 +195,8 @@ export function MobileNav({ path, navigate }) {
 }
 
 export function MobileDrawer({ open, onClose, path, navigate }) {
+  const { tasks } = useApp()
+  const openTaskCount = tasks.filter((task) => task.status !== 'Completed').length
   return (
     <div className={`drawer-layer ${open ? 'is-open' : ''}`} aria-hidden={!open}>
       <div className="drawer-scrim" onClick={onClose} aria-hidden="true" />
@@ -207,7 +214,7 @@ export function MobileDrawer({ open, onClose, path, navigate }) {
           </button>
         </div>
         <nav className="drawer__nav">
-          <NavList path={path} navigate={navigate} collapsed={false} onNavigate={onClose} />
+          <NavList path={path} navigate={navigate} collapsed={false} onNavigate={onClose} openTaskCount={openTaskCount} />
           <div className="sidebar__group">
             <p className="sidebar__group-label">Account</p>
             <button

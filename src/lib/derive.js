@@ -1,4 +1,4 @@
-import { projectsSeed, taskStatuses, tasksSeed, team } from '../data/mock'
+import { taskStatuses } from '../data/mock'
 
 export { taskStatuses }
 
@@ -46,11 +46,21 @@ export function taskStats(tasks) {
 
 export function projectProgress(tasks, project) {
   const stats = taskStats(tasksForProject(tasks, project.id))
-  return stats.total ? stats.percent : project.progress
+  return stats.total ? stats.percent : project.progress ?? 0
 }
 
-export function assignee(id) {
-  return team.find((member) => member.id === id) ?? { id, name: 'Unassigned', initials: '—', tone: 'gray' }
+export function initialsForName(name) {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean)
+  if (parts.length === 0) return '?'
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
+  return `${parts[0][0]}${parts[1][0]}`.toUpperCase()
+}
+
+export function assignee(id, profile) {
+  if (id && profile && (id === 'me' || id === profile.email || id === profile.id)) {
+    return { id, name: profile.name, initials: initialsForName(profile.name), tone: 'blue' }
+  }
+  return { id: id ?? 'unassigned', name: 'Unassigned', initials: '—', tone: 'gray' }
 }
 
 export function today() {
@@ -118,8 +128,8 @@ export function openTasks(tasks) {
   return tasks.filter((task) => task.status !== 'Completed')
 }
 
-export function projectsNeedingAttention(tasks) {
-  return projectsSeed
+export function projectsNeedingAttention(projects, tasks) {
+  return projects
     .map((project) => {
       const projectTaskItems = tasksForProject(tasks, project.id)
       const overdue = projectTaskItems.filter((t) => isOverdue(t.due, t.status))

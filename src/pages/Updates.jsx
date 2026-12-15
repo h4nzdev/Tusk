@@ -182,11 +182,11 @@ function wordsOf(values) {
 }
 
 export function UpdateEditor({ updateId }) {
-  const { projects, tasks, updates, addUpdate, editUpdate, toast } = useApp()
+  const { projects, tasks, updates, addUpdate, editUpdate, toast, profile } = useApp()
   const { navigate, query } = useRouter()
   const existing = updates.find((item) => item.id === updateId)
   const isNew = !updateId
-  const defaultProject = existing?.projectId ?? query.project ?? projects[0]?.id ?? 'northwind'
+  const defaultProject = existing?.projectId ?? query.project ?? projects[0]?.id ?? ''
 
   const [form, setForm] = useState(() => ({
     projectId: defaultProject,
@@ -216,6 +216,14 @@ export function UpdateEditor({ updateId }) {
     )
   }
 
+  if (!existing && projects.length === 0) {
+    return (
+      <div className="page">
+        <EmptyState icon={FileText} title="Create a project first" description="An update needs a project. Create one, then write the first update." action={<Button variant="primary" onClick={() => navigate('/projects')}>Go to projects</Button>} />
+      </div>
+    )
+  }
+
   const project = projects.find((item) => item.id === form.projectId)
   const projectTasks = tasks.filter((task) => task.projectId === form.projectId).slice(0, 6)
   const values = {
@@ -232,6 +240,11 @@ export function UpdateEditor({ updateId }) {
   const wordCount = wordsOf(values)
 
   const save = (status) => {
+    if (!form.projectId) {
+      setError('Select a project before saving this update.')
+      setMode('write')
+      return
+    }
     if (!form.title.trim()) {
       setError('Add a title before saving.')
       setMode('write')
@@ -273,7 +286,7 @@ export function UpdateEditor({ updateId }) {
 
   const previewUpdate = {
     ...values,
-    author: existing?.author ?? 'Maya Okafor',
+    author: existing?.author ?? profile?.name ?? 'You',
     status: existing?.status ?? 'draft',
     publishedAt: existing?.publishedAt ?? null,
     updatedAt: new Date().toISOString(),

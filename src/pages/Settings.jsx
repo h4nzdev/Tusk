@@ -28,6 +28,7 @@ export function Settings() {
     setTheme,
     projects,
     toast,
+    logout,
   } = useApp()
   const { navigate } = useRouter()
   const [form, setForm] = useState(profile)
@@ -69,7 +70,7 @@ export function Settings() {
             </div>
             <form className="form" onSubmit={saveProfile}>
               <div className="profile-row">
-                <Avatar person={{ initials: 'MO', tone: 'blue', name: form.name }} size={58} />
+                <Avatar person={{ initials: (form.name||'Y').trim().split(/\s+/).filter(Boolean).slice(0,2).map(p=>p[0]).join('').toUpperCase()||'Y', tone: 'blue', name: form.name }} size={58} />
                 <div>
                   <p className="profile-row__name">{form.name}</p>
                   <p className="muted">{profile.role}</p>
@@ -279,7 +280,7 @@ export function Settings() {
               variant="ghost-danger"
               icon={LogOut}
               onClick={() => {
-                toast('Sign out is disabled in the demo', 'neutral', 'Authentication is not implemented.')
+                logout()
               }}
             >
               Sign out

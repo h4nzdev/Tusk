@@ -14,7 +14,6 @@ import {
   Search,
 } from 'lucide-react'
 import { GithubIcon } from '../components/GithubIcon.jsx'
-import { repos } from '../data/mock'
 import { useApp } from '../state/store'
 import { useRouter } from '../lib/router'
 import { Badge, Button, DemoTag, EmptyState, Segmented } from '../components/ui'
@@ -106,10 +105,11 @@ export function GithubActivity({ projectId = null, embedded = false }) {
   const [repoFilter, setRepoFilter] = useState('all')
   const [search, setSearch] = useState('')
 
+  const repos = useMemo(() => projects.filter(p=>p.repo?.connected && p.repo?.name).map(p=>({ projectId:p.id, name:p.repo.name, branch:p.repo.branch||'main', language:'—', commits:[], pulls:[], issues:[] })), [projects])
   const relevant = useMemo(() => {
     const list = projectId ? repos.filter((repo) => repo.projectId === projectId) : repos
     return repoFilter === 'all' ? list : list.filter((repo) => repo.projectId === repoFilter)
-  }, [projectId, repoFilter])
+  }, [projectId, repoFilter, repos])
 
   const project = projectId ? projects.find((item) => item.id === projectId) : null
   const connected = project ? project.repo.connected : true
@@ -133,6 +133,9 @@ export function GithubActivity({ projectId = null, embedded = false }) {
 
   const current = tab === 'commits' ? commits : tab === 'pulls' ? pulls : issues
 
+  if (repos.length===0 && !project) {
+    return (<div className="page"><header className="page-head"><div className="page-head__text"><p className="eyebrow">Development</p><h1 className="page-title">GitHub Activity</h1><p className="page-head__desc">No repositories yet. Add a repository name when you create a project. Live GitHub sync needs a backend.</p></div></header><EmptyState icon={GithubIcon} title="No repositories recorded" description="Create a project and add a repository (owner/repo) to record it here." action={<Button variant="primary" onClick={() => navigate(projects.length?'/projects/'+projects[0].id:'/projects')}>Open projects</Button>} /></div>)
+  }
   if (project && !connected) {
     return (
       <div className={embedded ? 'gh-embed' : 'page'}>

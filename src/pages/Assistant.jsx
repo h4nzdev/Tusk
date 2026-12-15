@@ -5,18 +5,21 @@ import { useApp } from '../state/store'
 import { useRouter } from '../lib/router'
 import { AssistantChat } from '../components/AssistantChat'
 import { Badge, DemoTag, Select } from '../components/ui'
-import { repos } from '../data/mock'
+import { Button, EmptyState } from '../components/ui'
+import { FolderClosed } from 'lucide-react'
 
 export function Assistant() {
-  const { projects, tasks, updates } = useApp()
+  const { projects, tasks, updates, profile } = useApp()
   const { query } = useRouter()
   const [projectId, setProjectId] = useState(
-    query.project && projects.some((project) => project.id === query.project) ? query.project : 'northwind',
+    query.project && projects.some((project) => project.id === query.project) ? query.project : (projects[0]?.id ?? ''),
   )
   const project = projects.find((item) => item.id === projectId)
-  const repo = repos.find((item) => item.projectId === projectId)
+  const repoCount = project?.repo?.connected ? 0 : 0
   const projectTasks = tasks.filter((task) => task.projectId === projectId)
   const projectUpdates = updates.filter((update) => update.projectId === projectId)
+  const { navigate } = useRouter()
+  if (projects.length===0) return (<div className="page"><EmptyState icon={FolderClosed} title="Create a project first" description="The assistant answers from your projects, tasks and updates. Create a project to get started." action={<Button variant="primary" onClick={() => navigate('/projects')}>Create a project</Button>} /></div>)
 
   return (
     <div className="page page--assistant">
@@ -63,7 +66,7 @@ export function Assistant() {
               </li>
               <li>
                 <span className="context-list__icon"><GithubIcon size={14} aria-hidden="true" /></span>
-                <span>{repo ? repo.commits.length + repo.pulls.length + repo.issues.length : 0} GitHub items</span>
+                <span>{repoCount} GitHub items</span>
                 <Badge tone="gray">Demo</Badge>
               </li>
             </ul>
