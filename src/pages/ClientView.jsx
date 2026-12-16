@@ -170,11 +170,12 @@ export function ClientView({ projectId }) {
       setRemote((current) => (current ? { ...current, project: mapApiProject(raw, current.project) } : current))
     })
 
-    socket.on('project:tasks', ({ action, tasks: rawTasks, taskId }) => {
+    socket.on('project:tasks', ({ action, tasks: rawTasks, taskId, taskIds }) => {
       setRemote((current) => {
         if (!current) return current
-        if (action === 'delete' && taskId) {
-          return { ...current, tasks: current.tasks.filter((t) => t.id !== String(taskId)) }
+        if (action === 'delete' && (taskId || Array.isArray(taskIds))) {
+          const removeSet = new Set([...(Array.isArray(taskIds) ? taskIds.map(String) : []), ...(taskId ? [String(taskId)] : [])])
+          return { ...current, tasks: current.tasks.filter((t) => !removeSet.has(t.id)) }
         }
         if (!Array.isArray(rawTasks) || !rawTasks.length) return current
         const byId = new Map(current.tasks.map((t) => [t.id, t]))

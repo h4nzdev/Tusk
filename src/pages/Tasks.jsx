@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { ChevronDown, ChevronUp, CircleCheck, Maximize2, Minimize2, Plus, RotateCcw, Search, ZoomIn, ZoomOut } from 'lucide-react'
+import { ChevronDown, ChevronUp, CircleCheck, Maximize2, Minimize2, Plus, RotateCcw, Search, Trash2, ZoomIn, ZoomOut } from 'lucide-react'
 import { GithubIcon } from '../components/GithubIcon.jsx'
 
 import { useApp } from '../state/store'
@@ -14,12 +14,13 @@ import {
   STATUS_TONE,
   taskStatuses,
 } from '../lib/derive'
-import { Avatar, Badge, Button, EmptyState, Segmented, Select } from '../components/ui'
+import { Avatar, Badge, Button, ConfirmModal, EmptyState, Segmented, Select } from '../components/ui'
 import { TaskDialog, TaskRow, TaskStatusSelect } from '../components/TaskParts'
 
 function BoardCard({ task, project, onOpen, onStatusChange }) {
-  const { profile } = useApp()
+  const { profile, deleteTask } = useApp()
   const [expanded, setExpanded] = useState(false)
+  const [confirmingDelete, setConfirmingDelete] = useState(false)
   const person = assignee(task.assignee, profile)
   const overdue = isOverdue(task.due, task.status)
   const milestone = project?.milestones?.find((m) => m.id === task.milestoneId) ?? null
@@ -39,18 +40,59 @@ function BoardCard({ task, project, onOpen, onStatusChange }) {
         <Badge tone={PRIORITY_TONE[task.priority]}>{task.priority}</Badge>
         {milestone ? <Badge tone="blue">{milestone.label}</Badge> : null}
         {expanded && project?.client ? <span className="board-card__project">{project.client}</span> : null}
-        <button
-          type="button"
-          className="board-card__toggle"
-          onClick={(event) => {
-            event.stopPropagation()
-            setExpanded((value) => !value)
-          }}
-          aria-expanded={expanded}
-          aria-label={expanded ? `Minimize ${task.title}` : `Expand ${task.title}`}
-        >
-          {expanded ? <ChevronUp size={13} aria-hidden="true" /> : <ChevronDown size={13} aria-hidden="true" />}
-        </button>
+        <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+          {confirmingDelete ? (
+            <>
+              <button
+                type="button"
+                className="board-card__toggle"
+                style={{ color: 'var(--red, #dc2626)', fontWeight: 700, fontSize: 11, width: 'auto', padding: '0 6px' }}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  deleteTask(task.id)
+                }}
+              >
+                Delete?
+              </button>
+              <button
+                type="button"
+                className="board-card__toggle"
+                style={{ fontSize: 11, width: 'auto', padding: '0 5px' }}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  setConfirmingDelete(false)
+                }}
+              >
+                No
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="board-card__toggle"
+              title={`Delete ${task.title}`}
+              aria-label={`Delete ${task.title}`}
+              onClick={(event) => {
+                event.stopPropagation()
+                setConfirmingDelete(true)
+              }}
+            >
+              <Trash2 size={12} aria-hidden="true" />
+            </button>
+          )}
+          <button
+            type="button"
+            className="board-card__toggle"
+            onClick={(event) => {
+              event.stopPropagation()
+              setExpanded((value) => !value)
+            }}
+            aria-expanded={expanded}
+            aria-label={expanded ? `Minimize ${task.title}` : `Expand ${task.title}`}
+          >
+            {expanded ? <ChevronUp size={13} aria-hidden="true" /> : <ChevronDown size={13} aria-hidden="true" />}
+          </button>
+        </span>
       </div>
       <button type="button" className="board-card__title-btn" onClick={() => onOpen(task)}>
         <h3 className="board-card__title">{task.title}</h3>
@@ -81,8 +123,11 @@ function BoardCard({ task, project, onOpen, onStatusChange }) {
 }
 
 export function Tasks() {
-  const { tasks, projects, updateTask, profile } = useApp()
+  const { tasks, projects, updateTask, deleteTasks } = useApp()
   const { query, navigate, setQuery } = useRouter()
+  const [selectedIds, setSelectedIds] = useState([])
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false)
+  const [bulkDeleting, setBulkDeleting] = useState(false)
   const [search, setSearch] = useState(query.search ?? '')
   const [projectFilter, setProjectFilter] = useState(query.project ?? 'all')
   const [statusFilter, setStatusFilter] = useState(
@@ -183,6 +228,42 @@ export function Tasks() {
   const counts = {
     total: filtered.length,
     overdue: filtered.filter((task) => isOverdue(task.due, task.status)).length,
+  }
+
+  const validTaskIdSet = useMemo(() => new Set(tasks.map((t) => t.id)), [tasks])
+  const activeSelectedIds = useMemo(
+    () => selectedIds.filter((id) => validTaskIdSet.has(id)),
+    [selectedIds, validTaskIdSet],
+  )
+  const selectedSet = useMemo(() => new Set(activeSelectedIds), [activeSelectedIds])
+  const allFilteredSelected =
+    filtered.length > 0 && filtered.every((task) => selectedSet.has(task.id))
+
+  const toggleSelectOne = (id) => {
+    setSelectedIds((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]))
+  }
+
+  const toggleSelectGroup = (groupItems) => {
+    const ids = groupItems.map((t) => t.id)
+    const allChecked = ids.length > 0 && ids.every((id) => selectedSet.has(id))
+    setSelectedIds((cur) => {
+      if (allChecked) {
+        const remove = new Set(ids)
+        return cur.filter((id) => !remove.has(id))
+      }
+      return Array.from(new Set([...cur, ...ids]))
+    })
+  }
+
+  const handleConfirmBulkDelete = async () => {
+    if (!activeSelectedIds.length || bulkDeleting) return
+    setBulkDeleting(true)
+    const ok = await deleteTasks(activeSelectedIds)
+    setBulkDeleting(false)
+    if (ok) {
+      setSelectedIds([])
+      setConfirmBulkDelete(false)
+    }
   }
 
   const openNew = (projectId = null) => {
@@ -291,8 +372,37 @@ export function Tasks() {
               </button>
             ))}
           </div>
-          <div className="result-count result-count--inline">
-            {counts.total} shown{counts.overdue ? ` · ${counts.overdue} overdue` : ''}
+          <div className="result-count result-count--inline" style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            {view === 'list' && filtered.length > 0 ? (
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontWeight: 600, color: 'var(--text-primary)' }}>
+                <input
+                  type="checkbox"
+                  checked={allFilteredSelected}
+                  onChange={() => toggleSelectGroup(filtered)}
+                  style={{ width: 15, height: 15, accentColor: 'var(--blue)', cursor: 'pointer' }}
+                />
+                <span>Check all ({filtered.length})</span>
+              </label>
+            ) : null}
+            {activeSelectedIds.length > 0 ? (
+              <>
+                <Badge tone="blue">{activeSelectedIds.length} selected</Badge>
+                <Button
+                  variant="ghost-danger"
+                  size="sm"
+                  icon={Trash2}
+                  onClick={() => setConfirmBulkDelete(true)}
+                >
+                  Delete selected ({activeSelectedIds.length})
+                </Button>
+                <button type="button" className="link-btn" onClick={() => setSelectedIds([])}>
+                  Unselect
+                </button>
+              </>
+            ) : null}
+            <span>
+              {counts.total} shown{counts.overdue ? ` · ${counts.overdue} overdue` : ''}
+            </span>
             {counts.total !== tasks.length || statusFilter !== 'All' || projectFilter !== 'all' || priorityFilter !== 'All' || search ? (
               <button type="button" className="link-btn" onClick={clearFilters}>Clear</button>
             ) : null}
@@ -395,10 +505,19 @@ export function Tasks() {
               if (general.length) {
                 groups.push({ key: `${project.id}:__general__`, title: 'General', tone: 'gray', items: general })
               }
+              const allProjectChecked = projectTasks.length > 0 && projectTasks.every((t) => selectedSet.has(t.id))
               return (
                 <div key={project.id} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingBottom: 6, borderBottom: '1px solid var(--border)' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <input
+                        type="checkbox"
+                        checked={allProjectChecked}
+                        onChange={() => toggleSelectGroup(projectTasks)}
+                        aria-label={`Select all tasks in ${project.name}`}
+                        title={`Select all tasks in ${project.name}`}
+                        style={{ width: 15, height: 15, accentColor: 'var(--blue)', cursor: 'pointer' }}
+                      />
                       <span style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)' }}>{project.name}</span>
                       {project.client ? <span className="muted" style={{ fontSize: 12.5 }}>· {project.client}</span> : null}
                       <Badge tone="blue">{projectTasks.length}</Badge>
@@ -409,9 +528,19 @@ export function Tasks() {
                       </Button>
                     ) : null}
                   </div>
-                  {groups.map((group) => (
+                  {groups.map((group) => {
+                    const allGroupChecked = group.items.length > 0 && group.items.every((t) => selectedSet.has(t.id))
+                    return (
                     <section className="task-group" key={group.key}>
                       <header className="task-group__head">
+                        <input
+                          type="checkbox"
+                          checked={allGroupChecked}
+                          onChange={() => toggleSelectGroup(group.items)}
+                          aria-label={`Select all tasks in ${group.title}`}
+                          title={`Select all tasks in ${group.title}`}
+                          style={{ width: 14, height: 14, accentColor: 'var(--blue)', cursor: 'pointer' }}
+                        />
                         <span className={`status-dot status-dot--${group.tone}`} aria-hidden="true" />
                         <h2 className="task-group__title">{group.title}</h2>
                         <span className="task-group__count">{group.items.length}</span>
@@ -431,13 +560,17 @@ export function Tasks() {
                                 project={projects.find((item) => item.id === task.projectId)}
                                 onOpen={openTask}
                                 onStatusChange={changeStatus}
+                                selectable
+                                selected={selectedSet.has(task.id)}
+                                onToggleSelect={toggleSelectOne}
                               />
                             </motion.div>
                           ))}
                         </AnimatePresence>
                       </div>
                     </section>
-                  ))}
+                    )
+                  })}
                 </div>
               )
             })
@@ -639,6 +772,16 @@ export function Tasks() {
       <p className="page-footnote">
         <GithubIcon size={13} aria-hidden="true" /> GitHub references are stored as plain labels — no repository data is fetched.
       </p>
+
+      <ConfirmModal
+        open={confirmBulkDelete}
+        onClose={() => { if (!bulkDeleting) setConfirmBulkDelete(false) }}
+        onConfirm={handleConfirmBulkDelete}
+        title={`Delete ${activeSelectedIds.length} selected task${activeSelectedIds.length === 1 ? '' : 's'}?`}
+        description="This will permanently remove all selected tasks from your workspace and live Client Portal."
+        confirmLabel={bulkDeleting ? 'Deleting…' : `Delete ${activeSelectedIds.length} task${activeSelectedIds.length === 1 ? '' : 's'}`}
+        confirmIcon={Trash2}
+      />
 
       <TaskDialog
         open={dialogOpen}

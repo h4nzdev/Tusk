@@ -49,6 +49,8 @@ export function Settings() {
     hasPaidPlan,
     aiUsage,
     setAiUsage,
+    aiModules,
+    updateAiModules,
     mailStatus,
     saveUsername,
     savePasscode,
@@ -475,6 +477,84 @@ export function Settings() {
 
           {activeTab === 'ai' ? (
             <>
+          <section className="card">
+            {(() => {
+              const items = [
+                {
+                  key: 'chat',
+                  label: 'Workspace AI Chat',
+                  description: 'Ask questions about projects, tasks, milestones, and updates in your workspace.',
+                },
+                {
+                  key: 'commitChecks',
+                  label: 'Push & Commit Smart Checks',
+                  description: 'Inspect pushed commit file diffs to suggest task completions and draft client updates (turn off to save prompt tokens).',
+                },
+                {
+                  key: 'taskDrafting',
+                  label: 'AI Task & Milestone Drafting',
+                  description: 'Turn raw notes into structured tasks and generate milestone task lists from your codebase.',
+                },
+                {
+                  key: 'repoAnalysis',
+                  label: 'GitHub Codebase Analysis',
+                  description: 'Read README, package.json, and key source files when importing a project.',
+                },
+                {
+                  key: 'clientPortalAi',
+                  label: 'Client Portal AI',
+                  description: 'Allow clients on shared links to use AI Q&A and AI task drafting (uses your Groq quota).',
+                },
+              ]
+              const activeCount = items.filter((i) => aiModules?.[i.key] !== false).length
+              const allOn = activeCount === items.length
+              return (
+                <>
+                  <div className="settings-head">
+                    <span className="settings-head__icon"><Sparkles size={17} aria-hidden="true" /></span>
+                    <div style={{ flex: 1 }}>
+                      <h2 className="card__title">AI Modules &amp; Token Saver</h2>
+                      <p className="card__desc">
+                        Toggle individual AI modules off anytime so they never spend your daily Groq requests or tokens.
+                      </p>
+                    </div>
+                    <Badge tone={activeCount > 0 ? 'green' : 'gray'} dot>
+                      {activeCount} / {items.length} active
+                    </Badge>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        const nextVal = !allOn
+                        updateAiModules({
+                          chat: nextVal,
+                          commitChecks: nextVal,
+                          taskDrafting: nextVal,
+                          repoAnalysis: nextVal,
+                          clientPortalAi: nextVal,
+                        })
+                        toast(nextVal ? 'All AI modules enabled' : 'All AI modules paused', 'neutral')
+                      }}
+                    >
+                      {allOn ? 'Pause all AI' : 'Enable all AI'}
+                    </Button>
+                  </div>
+                  <div className="settings-list">
+                    {items.map((item) => (
+                      <Switch
+                        key={item.key}
+                        checked={aiModules?.[item.key] !== false}
+                        onChange={(value) => updateAiModules({ [item.key]: value })}
+                        label={item.label}
+                        description={item.description}
+                      />
+                    ))}
+                  </div>
+                </>
+              )
+            })()}
+          </section>
+
           <section className="card">
             <div className="settings-head">
               <span className="settings-head__icon"><Sparkles size={17} aria-hidden="true" /></span>

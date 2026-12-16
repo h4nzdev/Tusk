@@ -490,14 +490,33 @@ export function TaskStatusSelect({ task, onChange }) {
   )
 }
 
-export function TaskRow({ task, project, onOpen, onStatusChange, dense = false }) {
-  const { profile } = useApp()
+export function TaskRow({
+  task,
+  project,
+  onOpen,
+  onStatusChange,
+  dense = false,
+  selectable = false,
+  selected = false,
+  onToggleSelect,
+}) {
+  const { profile, deleteTask } = useApp()
+  const [confirmingDelete, setConfirmingDelete] = useState(false)
   const person = assignee(task.assignee, profile)
   const due = dueState(task)
   const overdue = isOverdue(task.due, task.status)
   return (
-    <div className={`task-row ${dense ? 'task-row--dense' : ''}`}>
+    <div className={`task-row ${dense ? 'task-row--dense' : ''}`} style={selected ? { background: 'var(--blue-soft, rgba(37, 99, 235, 0.06))' } : undefined}>
       <div className="task-row__main">
+        {selectable ? (
+          <input
+            type="checkbox"
+            checked={selected}
+            onChange={() => onToggleSelect?.(task.id)}
+            aria-label={`Select ${task.title}`}
+            style={{ width: 15, height: 15, accentColor: 'var(--blue)', cursor: 'pointer', flexShrink: 0 }}
+          />
+        ) : null}
         <TaskStatusSelect task={task} onChange={(status) => onStatusChange(task, status)} compact />
         <button type="button" className="task-row__open" onClick={() => onOpen(task)}>
           <span className="task-row__title">{task.title}</span>
@@ -519,6 +538,44 @@ export function TaskRow({ task, project, onOpen, onStatusChange, dense = false }
           {overdue ? `Overdue · ${formatDue(task.due)}` : due.label}
         </Badge>
         <Avatar person={person} size={24} />
+        {confirmingDelete ? (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+            <Button
+              variant="ghost-danger"
+              size="sm"
+              onClick={(event) => {
+                event.stopPropagation()
+                deleteTask(task.id)
+              }}
+            >
+              Delete?
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={(event) => {
+                event.stopPropagation()
+                setConfirmingDelete(false)
+              }}
+            >
+              Keep
+            </Button>
+          </span>
+        ) : (
+          <button
+            type="button"
+            className="icon-btn"
+            style={{ width: 28, height: 28, color: 'var(--text-tertiary)' }}
+            title={`Delete ${task.title}`}
+            aria-label={`Delete ${task.title}`}
+            onClick={(event) => {
+              event.stopPropagation()
+              setConfirmingDelete(true)
+            }}
+          >
+            <Trash2 size={14} aria-hidden="true" />
+          </button>
+        )}
       </div>
     </div>
   )

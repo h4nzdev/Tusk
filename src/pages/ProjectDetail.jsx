@@ -60,7 +60,7 @@ const BULK_AI_PRESETS = [
 ]
 
 export function ProjectDetail({ projectId, tab = 'overview' }) {
-  const { session, projects, tasks, updates, sharing, messages, updateTask, toggleMilestone, addMilestone, removeMilestone, reorderMilestones, addTasksToMilestone, updateProjectClientEmail, inviteCollaborator, removeCollaborator, deleteProject, hasPaidPlan, toast } = useApp()
+  const { session, projects, tasks, updates, sharing, messages, updateTask, deleteTask, toggleMilestone, addMilestone, removeMilestone, reorderMilestones, addTasksToMilestone, updateProjectClientEmail, inviteCollaborator, removeCollaborator, deleteProject, hasPaidPlan, toast } = useApp()
   const { navigate, query } = useRouter()
   const project = projects.find((item) => item.id === projectId)
   const [taskOpen, setTaskOpen] = useState(false)
@@ -452,8 +452,24 @@ export function ProjectDetail({ projectId, tab = 'overview' }) {
                                       key={t.id}
                                       className={`milestone__task-pill ${t.status === 'Completed' ? 'is-done' : ''}`}
                                       title={t.status}
+                                      style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
                                     >
-                                      {t.title}
+                                      <button
+                                        type="button"
+                                        onClick={() => navigate(`/projects/${project.id}/tasks/${t.id}`)}
+                                        style={{ background: 'none', border: 'none', padding: 0, color: 'inherit', font: 'inherit', cursor: 'pointer', textDecoration: 'inherit' }}
+                                      >
+                                        {t.title}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => deleteTask(t.id)}
+                                        aria-label={`Delete task ${t.title}`}
+                                        title={`Delete ${t.title}`}
+                                        style={{ background: 'none', border: 'none', padding: '0 2px', color: 'var(--text-tertiary)', cursor: 'pointer', lineHeight: 1, fontSize: 13 }}
+                                      >
+                                        ×
+                                      </button>
                                     </span>
                                   ))}
                                 </div>

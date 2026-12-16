@@ -24,4 +24,8 @@ export const taskService = {
   remove(id) {
     return apiRequest(`/tasks/${id}`, { method: 'DELETE' })
   },
+
+  removeMany(ids) {
+    return apiRequest('/tasks/bulk-delete', { method: 'POST', body: { ids } })
+  },
 }

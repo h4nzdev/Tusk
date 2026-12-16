@@ -287,6 +287,136 @@ function TaskConfirmationsBlock({ block, onConfirmTask }) {
   )
 }
 
+function UpdateDraftProposalBlock({ block, onCreateUpdateDraft, onOpenUpdate }) {
+  const [state, setState] = useState('idle') // idle | saving-draft | saving-pub | saved-draft | saved-pub | dismissed
+  const [createdId, setCreatedId] = useState('')
+
+  const files = Array.isArray(block.filesChanged) ? block.filesChanged : []
+  const draft = block.draft || {}
+
+  const handleSave = async (mode) => {
+    if (!onCreateUpdateDraft || state.startsWith('saving')) return
+    setState(mode === 'published' ? 'saving-pub' : 'saving-draft')
+    const created = await onCreateUpdateDraft(block, mode)
+    if (created?.id) {
+      setCreatedId(created.id)
+      setState(mode === 'published' ? 'saved-pub' : 'saved-draft')
+    } else {
+      setState('idle')
+    }
+  }
+
+  return (
+    <div className="genui">
+      <div className="genui__head">
+        <p className="genui__title"><FileText size={14} aria-hidden="true" /> {block.title}</p>
+        <Badge tone="blue">{block.projectName || 'Project'}</Badge>
+      </div>
+
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+          <strong>Detected push:</strong>{' '}
+          <span className="mono">{block.commitSha}</span> · {block.commitMessage}
+        </div>
+
+        {files.length > 0 ? (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+            {files.slice(0, 6).map((f) => (
+              <span
+                key={f.filename}
+                className="mono"
+                title={`${f.status}: ${f.filename} (+${f.additions}/-${f.deletions})`}
+                style={{
+                  fontSize: 11,
+                  padding: '2px 7px',
+                  borderRadius: 6,
+                  background: 'var(--surface-2, var(--bg-subtle))',
+                  border: '1px solid var(--border)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                {f.filename.split('/').slice(-2).join('/')} <span style={{ opacity: 0.7 }}>+{f.additions}/-{f.deletions}</span>
+              </span>
+            ))}
+            {files.length > 6 ? (
+              <span className="muted" style={{ fontSize: 11, alignSelf: 'center' }}>+{files.length - 6} more</span>
+            ) : null}
+          </div>
+        ) : null}
+
+        <div
+          style={{
+            padding: '10px 12px',
+            borderRadius: 10,
+            background: 'var(--surface-2, var(--bg-subtle))',
+            border: '1px solid var(--border)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 6,
+          }}
+        >
+          <p style={{ margin: 0, fontSize: 13.5, fontWeight: 700, color: 'var(--text-primary)' }}>{draft.title}</p>
+          {draft.summary ? (
+            <p style={{ margin: 0, fontSize: 12.5, lineHeight: 1.5, color: 'var(--text-secondary)' }}>{draft.summary}</p>
+          ) : null}
+          {Array.isArray(draft.completed) && draft.completed.length > 0 ? (
+            <ul style={{ margin: '2px 0 0', paddingLeft: 16, fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+              {draft.completed.map((item, idx) => (
+                <li key={idx}>{item}</li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {state === 'saved-draft' || state === 'saved-pub' ? (
+            <>
+              <Badge tone="green" dot>
+                {state === 'saved-pub' ? 'Published to client portal' : 'Draft saved'}
+              </Badge>
+              {createdId && onOpenUpdate ? (
+                <Button variant="secondary" size="sm" onClick={() => onOpenUpdate(createdId)}>
+                  Open in editor
+                </Button>
+              ) : null}
+            </>
+          ) : state === 'dismissed' ? (
+            <Badge tone="gray">Skipped</Badge>
+          ) : (
+            <>
+              <Button
+                variant="primary"
+                size="sm"
+                icon={FileText}
+                disabled={state.startsWith('saving')}
+                onClick={() => handleSave('draft')}
+              >
+                {state === 'saving-draft' ? 'Creating draft…' : 'Create draft update'}
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={state.startsWith('saving')}
+                onClick={() => handleSave('published')}
+              >
+                {state === 'saving-pub' ? 'Publishing…' : 'Publish directly'}
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={state.startsWith('saving')}
+                onClick={() => setState('dismissed')}
+              >
+                Dismiss
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 const BLOCK_RENDERERS = {
   progress: ProgressBlock,
   tasks: TasksBlock,
@@ -295,6 +425,7 @@ const BLOCK_RENDERERS = {
   stats: StatsBlock,
   features: FeaturesBlock,
   task_confirmations: TaskConfirmationsBlock,
+  update_draft_proposal: UpdateDraftProposalBlock,
 }
 
 const SOURCE_ICONS = {
@@ -409,7 +540,7 @@ function FormattedText({ text }) {
   return blocks.length ? <div className="msg__formatted">{blocks}</div> : <p>{text}</p>
 }
 
-function Message({ message, onConfirmTask }) {
+function Message({ message, onConfirmTask, onCreateUpdateDraft, onOpenUpdate }) {
   const isUser = message.role === 'user'
   return (
     <motion.div
@@ -430,7 +561,13 @@ function Message({ message, onConfirmTask }) {
             {message.blocks.map((block) => {
               const Renderer = BLOCK_RENDERERS[block.type]
               return Renderer ? (
-                <Renderer key={`${message.id}-${block.type}-${block.title}`} block={block} onConfirmTask={onConfirmTask} />
+                <Renderer
+                  key={`${message.id}-${block.type}-${block.title}`}
+                  block={block}
+                  onConfirmTask={onConfirmTask}
+                  onCreateUpdateDraft={onCreateUpdateDraft}
+                  onOpenUpdate={onOpenUpdate}
+                />
               ) : null
             })}
           </div>
@@ -459,7 +596,7 @@ function Loading() {
 }
 
 export function AssistantChat({ projectId, shareToken = '', compact = false, starterMessage }) {
-  const { projects, updates, aiUsage, updateTask, toast } = useApp()
+  const { projects, updates, aiUsage, aiModules, updateTask, addUpdate, toast } = useApp()
   const { navigate } = useRouter()
   const project = projects.find((item) => item.id === projectId)
   const hasBackend = Boolean(getAuthToken() || shareToken)
@@ -510,17 +647,56 @@ export function AssistantChat({ projectId, shareToken = '', compact = false, sta
     if (node) node.scrollTop = node.scrollHeight
   }, [messages, loading])
 
+  const isClientOnly = Boolean(shareToken && !getAuthToken())
+  const chatDisabled = !isClientOnly && aiModules?.chat === false
+  const commitChecksEnabled = aiModules?.commitChecks !== false
+
   const suggestions = useMemo(() => {
+    if (isClientOnly) {
+      return [
+        `How is ${project ? project.name.split(' ')[0] : 'this project'} progressing?`,
+        'What shipped recently?',
+        'Summarise the latest GitHub activity',
+        'What is currently in progress?',
+      ]
+    }
+    const commitPrompts = commitChecksEnabled
+      ? ['Check my latest push & draft a client update', 'Did I push? Check my latest commits vs open tasks']
+      : []
     if (project) {
       return [
-        'Did I push? Check my latest commits vs open tasks',
+        ...commitPrompts,
         `How is ${project.name.split(' ')[0]} progressing?`,
         'What is blocking this project?',
         'Summarise the latest GitHub activity',
-      ]
+      ].slice(0, 4)
     }
-    return ['Did I push? Check my latest commits vs open tasks', ...assistantPrompts.slice(0, 3)]
-  }, [project])
+    return [...commitPrompts, ...assistantPrompts].slice(0, 4)
+  }, [project, isClientOnly, commitChecksEnabled])
+
+  const handleCreateUpdateDraft = async (block, mode = 'draft') => {
+    const targetProjectId = block?.projectId || projectId || projects[0]?.id
+    if (!targetProjectId) {
+      toast('No project found', 'error', 'Create a project first.')
+      return null
+    }
+    const draft = block?.draft || {}
+    return addUpdate(
+      {
+        projectId: targetProjectId,
+        milestoneId: '',
+        title: draft.title || 'Progress update',
+        summary: draft.summary || '',
+        completed: Array.isArray(draft.completed) ? draft.completed : [],
+        inProgress: Array.isArray(draft.inProgress) ? draft.inProgress : [],
+        blockers: Array.isArray(draft.blockers) ? draft.blockers : [],
+        relatedTaskIds: [],
+        githubRefs: block?.commitSha ? [block.commitSha] : [],
+        attachments: [],
+      },
+      mode === 'published' ? 'published' : 'draft',
+    )
+  }
 
   const handleConfirmComplete = async (item) => {
     if (!item?.taskId) return false
@@ -657,31 +833,60 @@ export function AssistantChat({ projectId, shareToken = '', compact = false, sta
       <div className="assistant__scroll" ref={scrollRef}>
         <div className="assistant__messages">
           {messages.map((message) => (
-            <Message key={message.id} message={message} onConfirmTask={handleConfirmComplete} />
+            <Message
+              key={message.id}
+              message={message}
+              onConfirmTask={handleConfirmComplete}
+              onCreateUpdateDraft={handleCreateUpdateDraft}
+              onOpenUpdate={(id) => navigate(`/updates/${id}`)}
+            />
           ))}
           {loading ? <Loading /> : null}
         </div>
       </div>
 
       <div className="assistant__composer-wrap">
-        <div className="assistant__suggestions" aria-label="Suggested questions">
-          {suggestions.map((question) => (
-            <button
-              key={question}
-              type="button"
-              className="suggestion"
-              onClick={() => send(question)}
-              disabled={loading}
-            >
-              {question}
+        {chatDisabled ? (
+          <div
+            role="status"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              padding: '9px 12px',
+              marginBottom: 8,
+              borderRadius: 10,
+              background: 'var(--surface-2, var(--bg-subtle))',
+              border: '1px solid var(--border)',
+              fontSize: 12.5,
+            }}
+          >
+            <span className="muted">Workspace AI Chat is paused to save tokens.</span>
+            <button type="button" className="link-btn" onClick={() => navigate('/settings?tab=ai')}>
+              Enable in Settings
             </button>
-          ))}
-        </div>
+          </div>
+        ) : (
+          <div className="assistant__suggestions" aria-label="Suggested questions">
+            {suggestions.map((question) => (
+              <button
+                key={question}
+                type="button"
+                className="suggestion"
+                onClick={() => send(question)}
+                disabled={loading}
+              >
+                {question}
+              </button>
+            ))}
+          </div>
+        )}
         <form
           className="composer"
           onSubmit={(event) => {
             event.preventDefault()
-            send()
+            if (!chatDisabled) send()
           }}
         >
           <label htmlFor="assistant-input" className="sr-only">Ask the project assistant</label>
@@ -689,16 +894,17 @@ export function AssistantChat({ projectId, shareToken = '', compact = false, sta
             id="assistant-input"
             rows={1}
             value={input}
+            disabled={chatDisabled}
             onChange={(event) => setInput(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && !event.shiftKey) {
                 event.preventDefault()
-                send()
+                if (!chatDisabled) send()
               }
             }}
-            placeholder="Ask about progress, blockers, tasks…"
+            placeholder={chatDisabled ? 'AI Chat paused in Settings → AI & GitHub' : 'Ask about progress, blockers, tasks…'}
           />
-          <button type="submit" className="composer__send" aria-label="Send message" disabled={!input.trim() || loading}>
+          <button type="submit" className="composer__send" aria-label="Send message" disabled={chatDisabled || !input.trim() || loading}>
             <ArrowUp size={17} aria-hidden="true" />
           </button>
         </form>

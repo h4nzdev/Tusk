@@ -18,6 +18,13 @@ const userSchema = new mongoose.Schema(
     aiUsageCount: { type: Number, default: 0 },
     groqApiKey: { type: String, default: '', select: false },
     groqKeyConfigured: { type: Boolean, default: false },
+    aiModules: {
+      chat: { type: Boolean, default: true },
+      commitChecks: { type: Boolean, default: true },
+      taskDrafting: { type: Boolean, default: true },
+      repoAnalysis: { type: Boolean, default: true },
+      clientPortalAi: { type: Boolean, default: true },
+    },
     emailNotifications: { type: Boolean, default: true },
     passcodeHash: { type: String, default: '', select: false },
     passcodeEnabled: { type: Boolean, default: false },
@@ -53,6 +60,13 @@ userSchema.methods.toSafeObject = function toSafeObject() {
     githubConnected: Boolean(this.githubUsername),
     googleConnected: Boolean(this.googleId),
     groqKeyConfigured: byok,
+    aiModules: {
+      chat: this.aiModules?.chat !== false,
+      commitChecks: this.aiModules?.commitChecks !== false,
+      taskDrafting: this.aiModules?.taskDrafting !== false,
+      repoAnalysis: this.aiModules?.repoAnalysis !== false,
+      clientPortalAi: this.aiModules?.clientPortalAi !== false,
+    },
     emailNotifications: this.emailNotifications !== false,
     passcodeEnabled: Boolean(this.passcodeEnabled),
     aiUsage: {

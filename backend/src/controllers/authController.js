@@ -68,6 +68,28 @@ export const updateNotifications = asyncHandler(async (req, res) => {
   res.json({ user: safeUser(user) });
 });
 
+export const updateAiModules = asyncHandler(async (req, res) => {
+  const allowed = ['chat', 'commitChecks', 'taskDrafting', 'repoAnalysis', 'clientPortalAi'];
+  const current = {
+    chat: req.user.aiModules?.chat !== false,
+    commitChecks: req.user.aiModules?.commitChecks !== false,
+    taskDrafting: req.user.aiModules?.taskDrafting !== false,
+    repoAnalysis: req.user.aiModules?.repoAnalysis !== false,
+    clientPortalAi: req.user.aiModules?.clientPortalAi !== false,
+  };
+  for (const key of allowed) {
+    if (req.body?.[key] !== undefined) {
+      current[key] = Boolean(req.body[key]);
+    }
+  }
+  const user = await User.findByIdAndUpdate(
+    req.user._id,
+    { aiModules: current },
+    { new: true },
+  );
+  res.json({ user: safeUser(user) });
+});
+
 export const setUsername = asyncHandler(async (req, res) => {
   const raw = String(req.body.username || '').trim().replace(/^@+/, '').toLowerCase();
   if (!/^[a-z0-9._-]{3,24}$/.test(raw)) {

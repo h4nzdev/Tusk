@@ -27,6 +27,24 @@ const ADMIN_LOG_KEY = 'tusk-admin-log'
 
 export const PLAN_PRICE = 99
 
+export const DEFAULT_AI_MODULES = {
+  chat: true,
+  commitChecks: true,
+  taskDrafting: true,
+  repoAnalysis: true,
+  clientPortalAi: true,
+}
+
+function normalizeAiModules(raw) {
+  return {
+    chat: raw?.chat !== false,
+    commitChecks: raw?.commitChecks !== false,
+    taskDrafting: raw?.taskDrafting !== false,
+    repoAnalysis: raw?.repoAnalysis !== false,
+    clientPortalAi: raw?.clientPortalAi !== false,
+  }
+}
+
 export const ADMIN_EMAIL = 'admin@tusk.local'
 
 function readJSON(key, fallback) {
@@ -352,6 +370,7 @@ export function AppProvider({ children }) {
   const [allPurchases, setAllPurchases] = useState(() => readPurchases())
   const [allBugReports, setAllBugReports] = useState(() => readBugReports())
   const [aiUsage, setAiUsage] = useState(() => session?.aiUsage ?? null)
+  const [aiModules, setAiModules] = useState(() => normalizeAiModules(session?.aiModules))
   const [mailStatus, setMailStatus] = useState({ configured: false, provider: 'none' })
   const [pinUnlocked, setPinUnlocked] = useState(() => {
     if (typeof window === 'undefined') return false
@@ -773,6 +792,7 @@ export function AppProvider({ children }) {
           role: user.role,
           plan: user.plan,
           groqKeyConfigured: Boolean(user.groqKeyConfigured),
+          aiModules: normalizeAiModules(user.aiModules),
           emailNotifications: user.emailNotifications !== false,
           passcodeEnabled: Boolean(user.passcodeEnabled),
           aiUsage: user.aiUsage ?? null,
@@ -787,6 +807,7 @@ export function AppProvider({ children }) {
           setPinUnlocked(false)
         }
         if (user.aiUsage) setAiUsage(user.aiUsage)
+        setAiModules(normalizeAiModules(user.aiModules))
         if (res.mail) setMailStatus(res.mail)
         await loadBackendWorkspace(user)
 
@@ -947,6 +968,7 @@ export function AppProvider({ children }) {
           role: user.role,
           plan: user.plan,
           groqKeyConfigured: Boolean(user.groqKeyConfigured),
+          aiModules: normalizeAiModules(user.aiModules),
           emailNotifications: user.emailNotifications !== false,
           passcodeEnabled: Boolean(user.passcodeEnabled),
           aiUsage: user.aiUsage ?? null,
@@ -954,6 +976,7 @@ export function AppProvider({ children }) {
         }
         writeJSON(SESSION_KEY, nextSession)
         setSession(nextSession)
+        setAiModules(normalizeAiModules(user.aiModules))
         if (user.aiUsage) setAiUsage(user.aiUsage)
         setProfile(userToProfile(user))
         await loadBackendWorkspace(user)
@@ -1135,6 +1158,39 @@ export function AppProvider({ children }) {
       setTasks((current) => current.filter((task) => task.id !== id))
       if (target) deletedTasksRef.current = [...deletedTasksRef.current.slice(-9), target]
       toast('Task deleted', 'neutral', 'Press Ctrl+Z to undo')
+    },
+    [tasks, toast],
+  )
+
+  const deleteTasks = useCallback(
+    async (ids) => {
+      const cleanIds = Array.from(new Set((Array.isArray(ids) ? ids : []).map(String).filter(Boolean)))
+      if (!cleanIds.length) return false
+      const idSet = new Set(cleanIds)
+      const removed = tasks.filter((t) => idSet.has(t.id))
+      if (getAuthToken()) {
+        try {
+          await taskService.removeMany(cleanIds)
+          setTasks((current) => current.filter((t) => !idSet.has(t.id)))
+          if (removed.length) {
+            deletedTasksRef.current = [...deletedTasksRef.current, ...removed].slice(-20)
+          }
+          toast(
+            `${cleanIds.length} task${cleanIds.length === 1 ? '' : 's'} deleted`,
+            'neutral',
+          )
+          return true
+        } catch (err) {
+          toast('Could not delete tasks', 'error', err.message)
+          return false
+        }
+      }
+      setTasks((current) => current.filter((t) => !idSet.has(t.id)))
+      if (removed.length) {
+        deletedTasksRef.current = [...deletedTasksRef.current, ...removed].slice(-20)
+      }
+      toast(`${cleanIds.length} task${cleanIds.length === 1 ? '' : 's'} deleted`, 'neutral')
+      return true
     },
     [tasks, toast],
   )
@@ -1343,6 +1399,36 @@ export function AppProvider({ children }) {
       return true
     },
     [toast],
+  )
+
+  const updateAiModules = useCallback(
+    async (patch) => {
+      const prev = aiModules
+      const next = normalizeAiModules({ ...prev, ...(patch || {}) })
+      setAiModules(next)
+      setSession((cur) => {
+        const updated = cur ? { ...cur, aiModules: next } : cur
+        if (updated) writeJSON(SESSION_KEY, updated)
+        return updated
+      })
+      if (!getAuthToken()) return { aiModules: next }
+      try {
+        const res = await authService.updateAiModules(patch)
+        const synced = normalizeAiModules(res?.user?.aiModules ?? next)
+        setAiModules(synced)
+        setSession((cur) => {
+          const updated = cur ? { ...cur, aiModules: synced } : cur
+          if (updated) writeJSON(SESSION_KEY, updated)
+          return updated
+        })
+        return { aiModules: synced }
+      } catch (err) {
+        setAiModules(prev)
+        toast('Could not update AI module', 'error', err.message)
+        return { error: err.message }
+      }
+    },
+    [aiModules, toast],
   )
 
   const saveUsername = useCallback(
@@ -1701,9 +1787,10 @@ export function AppProvider({ children }) {
       }))
     })
 
-    socket.on('project:tasks', ({ action, tasks: rawTasks, taskId }) => {
-      if (action === 'delete' && taskId) {
-        setTasks((current) => current.filter((t) => t.id !== String(taskId)))
+    socket.on('project:tasks', ({ action, tasks: rawTasks, taskId, taskIds }) => {
+      if (action === 'delete' && (taskId || Array.isArray(taskIds))) {
+        const removeSet = new Set([...(Array.isArray(taskIds) ? taskIds.map(String) : []), ...(taskId ? [String(taskId)] : [])])
+        setTasks((current) => current.filter((t) => !removeSet.has(t.id)))
         return
       }
       if (!Array.isArray(rawTasks) || !rawTasks.length) return
@@ -1936,6 +2023,8 @@ export function AppProvider({ children }) {
       authLoading,
       aiUsage,
       setAiUsage,
+      aiModules,
+      updateAiModules,
       mailStatus,
       isAuthenticated: Boolean(session?.email && profile),
       isAdmin: session?.role === 'admin' || normalizeEmail(session?.email) === ADMIN_EMAIL,
@@ -1976,6 +2065,7 @@ export function AppProvider({ children }) {
       createTask,
       updateTask,
       deleteTask,
+      deleteTasks,
       undoDeleteTask,
       createProject,
       updateProjectRepo,
@@ -2004,6 +2094,8 @@ export function AppProvider({ children }) {
       session,
       authLoading,
       aiUsage,
+      aiModules,
+      updateAiModules,
       mailStatus,
       profile,
       allAccounts,
@@ -2039,6 +2131,7 @@ export function AppProvider({ children }) {
       createTask,
       updateTask,
       deleteTask,
+      deleteTasks,
       undoDeleteTask,
       createProject,
       updateProjectRepo,

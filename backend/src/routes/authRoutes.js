@@ -11,6 +11,7 @@ import {
   setGroqKey,
   setPasscode,
   setUsername,
+  updateAiModules,
   updateNotifications,
   verifyPasscode,
 } from '../controllers/authController.js';
@@ -28,6 +29,7 @@ router.put('/passcode', requireAuth, setPasscode);
 router.post('/passcode/verify', requireAuth, verifyPasscode);
 router.delete('/passcode', requireAuth, removePasscode);
 router.patch('/notifications', requireAuth, updateNotifications);
+router.patch('/ai-modules', requireAuth, updateAiModules);
 router.post('/test-email', requireAuth, sendTestEmail);
 router.get('/google/url', getGoogleAuthUrl);
 router.get('/google/callback', googleCallback);

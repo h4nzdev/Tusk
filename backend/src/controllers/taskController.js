@@ -122,6 +122,32 @@ export const deleteTask = asyncHandler(async (req, res) => {
   const projectId = task.project.toString();
   const taskId = task._id.toString();
   await task.deleteOne();
-  emitToProject(projectId, 'project:tasks', { action: 'delete', projectId, taskId });
+  emitToProject(projectId, 'project:tasks', { action: 'delete', projectId, taskId, taskIds: [taskId] });
   res.json({ message: 'Task deleted.' });
+});
+
+export const deleteManyTasks = asyncHandler(async (req, res) => {
+  const ids = Array.isArray(req.body.ids)
+    ? req.body.ids.map((id) => String(id || '').trim()).filter(Boolean)
+    : [];
+  if (!ids.length) throw new AppError('Select at least one task to delete.', 400);
+
+  const allowedIds = await accessibleProjectIds(req.user._id);
+  const matching = await Task.find({ _id: { $in: ids }, project: { $in: allowedIds } }).select('_id project').lean();
+  if (!matching.length) return res.json({ deletedCount: 0, ids: [] });
+
+  const deleteIds = matching.map((t) => t._id);
+  await Task.deleteMany({ _id: { $in: deleteIds } });
+
+  const byProject = new Map();
+  for (const doc of matching) {
+    const pid = doc.project.toString();
+    if (!byProject.has(pid)) byProject.set(pid, []);
+    byProject.get(pid).push(doc._id.toString());
+  }
+  for (const [projectId, taskIds] of byProject.entries()) {
+    emitToProject(projectId, 'project:tasks', { action: 'delete', projectId, taskIds });
+  }
+
+  res.json({ deletedCount: deleteIds.length, ids: deleteIds.map((id) => id.toString()) });
 });

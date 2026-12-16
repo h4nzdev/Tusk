@@ -277,20 +277,29 @@ async function runGroqWithFallback(apiKey, messages, extra = {}) {
 export const chat = asyncHandler(async (req, res) => {
   const message = String(req.body.message || '').trim();
   if (!message) throw new AppError('Message is required.', 400);
+  const isClientPortal = Boolean(req.params?.token);
+  if (isClientPortal && req.user.aiModules?.clientPortalAi === false) {
+    throw new AppError('Client Portal AI is currently paused by the project owner to save AI tokens.', 403);
+  }
+  if (!isClientPortal && req.user.aiModules?.chat === false) {
+    throw new AppError('Workspace AI Chat is turned off in Settings → AI & GitHub. Toggle it on anytime.', 403);
+  }
+  const commitChecksOn = req.user.aiModules?.commitChecks !== false;
+
   const { apiKey, byok, limit, remaining } = await resolveGroqAccess(req.user);
 
   const projectId = req.body.projectId ? String(req.body.projectId) : null;
-  const projectFilter = { owner: req.user._id };
+  const projectFilter = { $or: [{ owner: req.user._id }, { collaborators: req.user._id }] };
   if (projectId) projectFilter._id = projectId;
 
   const projects = await Project.find(projectFilter).sort({ updatedAt: -1 }).limit(10);
   const projectIds = projects.map((p) => p._id);
 
   const [tasks, updates, userDoc] = await Promise.all([
-    Task.find({ owner: req.user._id, ...(projectId ? { project: projectId } : { project: { $in: projectIds } }) })
+    Task.find(projectId ? { project: projectId } : { project: { $in: projectIds } })
       .sort({ updatedAt: -1 })
       .limit(40),
-    Update.find({ owner: req.user._id, ...(projectId ? { project: projectId } : { project: { $in: projectIds } }) })
+    Update.find(projectId ? { project: projectId } : { project: { $in: projectIds } })
       .sort({ createdAt: -1 })
       .limit(15),
     User.findById(req.user._id).select('+githubAccessToken'),
@@ -314,11 +323,37 @@ export const chat = asyncHandler(async (req, res) => {
           const pullsRaw = prRes.ok ? await prRes.json().catch(() => []) : [];
           const commits = (Array.isArray(commitsRaw) ? commitsRaw : []).map((c) => ({
             repo: slug,
+            projectId: p._id.toString(),
+            projectName: p.name,
+            fullSha: String(c.sha || ''),
             sha: String(c.sha || '').slice(0, 7),
             message: String(c.commit?.message || '').split('\n')[0],
             author: c.author?.login || c.commit?.author?.name || 'unknown',
             date: c.commit?.author?.date ? String(c.commit.author.date).slice(0, 16).replace('T', ' ') : '',
           }));
+          let latestFiles = [];
+          if (commitChecksOn && commits[0]?.fullSha && p._id.toString() === repoProjects[0]?._id?.toString()) {
+            try {
+              const detailRes = await fetch(
+                `https://api.github.com/repos/${slug}/commits/${encodeURIComponent(commits[0].fullSha)}`,
+                { headers: ghHeaders },
+              );
+              if (detailRes.ok) {
+                const detailJson = await detailRes.json().catch(() => null);
+                latestFiles = (Array.isArray(detailJson?.files) ? detailJson.files : [])
+                  .slice(0, 12)
+                  .map((f) => ({
+                    filename: String(f.filename || ''),
+                    status: String(f.status || 'modified'),
+                    additions: Number(f.additions || 0),
+                    deletions: Number(f.deletions || 0),
+                  }))
+                  .filter((f) => f.filename);
+              }
+            } catch {
+              latestFiles = [];
+            }
+          }
           const pulls = (Array.isArray(pullsRaw) ? pullsRaw : []).map((pr) => ({
             repo: slug,
             number: pr.number,
@@ -326,9 +361,9 @@ export const chat = asyncHandler(async (req, res) => {
             author: pr.user?.login || 'unknown',
             state: pr.merged_at ? 'Merged' : pr.state === 'open' ? 'Open' : 'Closed',
           }));
-          return { slug, commits, pulls };
+          return { slug, projectId: p._id.toString(), projectName: p.name, commits, latestFiles, pulls };
         } catch {
-          return { slug, commits: [], pulls: [] };
+          return { slug, projectId: p._id.toString(), projectName: p.name, commits: [], latestFiles: [], pulls: [] };
         }
       }),
     ),
@@ -368,6 +403,14 @@ export const chat = asyncHandler(async (req, res) => {
     ),
     `Latest GitHub commits (${allCommits.length}):`,
     ...allCommits.map((c) => `- ${c.repo} (${c.sha}) by ${c.author} at ${c.date}: ${c.message}`),
+    ...(githubSummaries[0]?.latestFiles?.length
+      ? [
+          `Changed files in latest push (${allCommits[0]?.sha || 'HEAD'}):`,
+          ...githubSummaries[0].latestFiles.map(
+            (f) => `- [${f.status}] ${f.filename} (+${f.additions}/-${f.deletions})`,
+          ),
+        ]
+      : []),
     `Recent GitHub pull requests (${allPulls.length}):`,
     ...allPulls.map((pr) => `- ${pr.repo} PR #${pr.number} [${pr.state}] by ${pr.author}: ${pr.title}`),
   ].join('\n');
@@ -393,7 +436,12 @@ export const chat = asyncHandler(async (req, res) => {
         '  * "features" — task breakdown bar chart by status (use for summaries/workload/stats)\n' +
         '  * "github" — latest commits, who pushed, and pull requests (use when asked about GitHub, commits, pushes, PRs, or who worked on what)\n' +
         '  * [] — empty array for simple greetings or general chat that needs no card\n' +
-        '- "suggestedCompletions": optional array (max 5) of open tasks (status NOT "Completed" or "Done") that appear completed based on Latest GitHub commits or PRs above. Each item must be: { "taskId": "<exact id after id:>", "commitSha": "<matching sha>", "reason": "<short 5-12 word reason>" }. Return [] if none match.\n\n' +
+        (commitChecksOn
+          ? '- "suggestedCompletions": optional array (max 5) of open tasks (status NOT "Completed" or "Done") that appear completed based on Latest GitHub commits or PRs above. Each item must be: { "taskId": "<exact id after id:>", "commitSha": "<matching sha>", "reason": "<short 5-12 word reason>" }. Return [] if none match.\n' +
+            (!isClientPortal
+              ? '- "suggestedClientUpdate": optional object when there are recent GitHub commits / changed files and the user asks about pushes, commits, file changes, or updating the client (otherwise null). Keys: { "title": "<client-friendly update title, max 70 chars>", "summary": "<1-2 plain-English sentences explaining what shipped for the client>", "completed": ["<1-4 client-friendly bullet points based on the pushed commits & changed files>"], "inProgress": ["<0-2 in-progress items>"] }. When returning this object, mention the detected push & changed files in "reply" and ask permission to create a draft client update.\n\n'
+              : '\n')
+          : '\n') +
         contextLines,
     },
     ...history,
@@ -510,7 +558,7 @@ export const chat = asyncHandler(async (req, res) => {
     }
   }
 
-  if (allCommits.length > 0) {
+  if (commitChecksOn && allCommits.length > 0) {
     const openTasks = tasks.filter((t) => t.status !== 'Done' && t.status !== 'Completed');
     const openById = new Map(openTasks.map((t) => [t._id.toString(), t]));
     const commitsBySha = new Map(allCommits.map((c) => [String(c.sha || '').toLowerCase(), c]));
@@ -580,6 +628,61 @@ export const chat = asyncHandler(async (req, res) => {
         items: suggestions,
       });
     }
+
+    const wantsPushOrUpdate = /\b(push|pushed|commit|commits|file|changed|draft|update|client|ship|shipped)\b/i.test(message);
+    const targetSummary = githubSummaries.find((g) => g.commits.length > 0) || null;
+    const headCommit = targetSummary?.commits?.[0] || allCommits[0];
+    const rawUpdate = !isClientPortal && parsed?.suggestedClientUpdate && typeof parsed.suggestedClientUpdate === 'object'
+      ? parsed.suggestedClientUpdate
+      : null;
+
+    if (!isClientPortal && headCommit && (rawUpdate || wantsPushOrUpdate)) {
+      const targetProj =
+        projects.find((p) => p._id.toString() === (targetSummary?.projectId || headCommit.projectId)) || primaryProject;
+      if (targetProj) {
+        const filesChanged = (targetSummary?.latestFiles || []).slice(0, 8);
+        const completedBullets = Array.isArray(rawUpdate?.completed) && rawUpdate.completed.filter(Boolean).length
+          ? rawUpdate.completed.map((s) => String(s || '').trim()).filter(Boolean).slice(0, 5)
+          : [
+              headCommit.message,
+              ...(filesChanged.length
+                ? [`Updated ${filesChanged.length} file${filesChanged.length === 1 ? '' : 's'} (${filesChanged.slice(0, 3).map((f) => f.filename.split('/').pop()).join(', ')})`]
+                : []),
+            ];
+        const inProgBullets = Array.isArray(rawUpdate?.inProgress) && rawUpdate.inProgress.filter(Boolean).length
+          ? rawUpdate.inProgress.map((s) => String(s || '').trim()).filter(Boolean).slice(0, 4)
+          : tasks
+              .filter((t) => t.project?.toString() === targetProj._id.toString() && t.status === 'In progress')
+              .slice(0, 2)
+              .map((t) => t.title);
+
+        blocks.push({
+          type: 'update_draft_proposal',
+          title: 'Create a client update draft from this push?',
+          projectId: targetProj._id.toString(),
+          projectName: targetProj.name,
+          clientName: targetProj.clientName || '',
+          commitSha: headCommit.sha,
+          commitMessage: headCommit.message,
+          commitDate: headCommit.date || '',
+          filesChanged,
+          draft: {
+            title: String(rawUpdate?.title || `Progress update: ${headCommit.message}`).trim().slice(0, 90),
+            summary: String(
+              rawUpdate?.summary ||
+                `We pushed new updates (${headCommit.sha}) to ${targetProj.name}${
+                  filesChanged.length ? ` touching ${filesChanged.length} file${filesChanged.length === 1 ? '' : 's'}` : ''
+                }.`,
+            )
+              .trim()
+              .slice(0, 400),
+            completed: completedBullets,
+            inProgress: inProgBullets,
+            blockers: [],
+          },
+        });
+      }
+    }
   }
 
   const sources = [];
@@ -610,6 +713,9 @@ export const chat = asyncHandler(async (req, res) => {
 export const draftTask = asyncHandler(async (req, res) => {
   const prompt = String(req.body.prompt || '').trim();
   if (!prompt) throw new AppError('Prompt is required.', 400);
+  if (req.user.aiModules?.taskDrafting === false) {
+    throw new AppError('AI Task Drafting is turned off in Settings → AI & GitHub. Toggle it on anytime.', 403);
+  }
   const { apiKey, byok, limit, remaining } = await resolveGroqAccess(req.user);
 
   const projectName = String(req.body.projectName || '').trim();
@@ -682,6 +788,12 @@ export const draftTasks = asyncHandler(async (req, res) => {
 
   if (!milestoneLabel && !prompt) {
     throw new AppError('Milestone name or prompt is required.', 400);
+  }
+  if (req.params?.token && req.user.aiModules?.clientPortalAi === false) {
+    throw new AppError('Client Portal AI is currently paused by the project owner to save AI tokens.', 403);
+  }
+  if (!req.params?.token && req.user.aiModules?.taskDrafting === false) {
+    throw new AppError('AI Task Drafting is turned off in Settings → AI & GitHub. Toggle it on anytime.', 403);
   }
   const { apiKey, byok, limit, remaining } = await resolveGroqAccess(req.user);
 
@@ -786,6 +898,9 @@ export const analyzeRepo = asyncHandler(async (req, res) => {
   const slug = parseRepoSlug(req.body.repoUrl);
   if (!slug) {
     throw new AppError('Enter a valid GitHub repository (owner/repo or URL) first.', 400);
+  }
+  if (req.user.aiModules?.repoAnalysis === false) {
+    throw new AppError('AI Codebase Analysis is turned off in Settings → AI & GitHub. Toggle it on anytime.', 403);
   }
 
   const { apiKey, byok, limit, remaining } = await resolveGroqAccess(req.user);

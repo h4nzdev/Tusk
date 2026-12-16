@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ArrowRight, CalendarDays, CheckCircle2, GitFork, Plus } from 'lucide-react'
+import { ArrowRight, CalendarDays, CheckCircle2, GitFork, Plus, Trash2 } from 'lucide-react'
 import { useApp } from '../state/store'
 import { useRouter } from '../lib/router'
 import { formatDue, PRIORITY_TONE, STATUS_TONE } from '../lib/derive'
@@ -8,12 +8,13 @@ import { ProjectMindMap } from '../components/ProjectMindMap'
 import { TaskDialog } from '../components/TaskParts'
 
 export function Roadmap() {
-  const { projects, tasks, updates, toggleMilestone, updateTask, hasPaidPlan, toast } = useApp()
+  const { projects, tasks, updates, toggleMilestone, updateTask, deleteTask, hasPaidPlan, toast } = useApp()
   const { navigate } = useRouter()
   const [taskOpen, setTaskOpen] = useState(false)
   const [taskProjectId, setTaskProjectId] = useState(null)
   const [taskMilestoneId, setTaskMilestoneId] = useState('')
   const [previewTaskId, setPreviewTaskId] = useState(null)
+  const [confirmDeleteId, setConfirmDeleteId] = useState('')
 
   const previewTask = previewTaskId ? tasks.find((t) => t.id === previewTaskId) ?? null : null
   const previewProject = previewTask ? projects.find((p) => p.id === previewTask.projectId) ?? null : null
@@ -59,7 +60,10 @@ export function Roadmap() {
 
       <Modal
         open={Boolean(previewTask)}
-        onClose={() => setPreviewTaskId(null)}
+        onClose={() => {
+          setPreviewTaskId(null)
+          setConfirmDeleteId('')
+        }}
         title={previewTask?.title || 'Task info'}
         description={
           previewProject
@@ -81,6 +85,34 @@ export function Roadmap() {
               >
                 {previewTask.status === 'Completed' ? 'Reopen' : 'Mark complete'}
               </Button>
+              {confirmDeleteId === previewTask.id ? (
+                <>
+                  <Button
+                    variant="ghost-danger"
+                    size="sm"
+                    icon={Trash2}
+                    onClick={() => {
+                      deleteTask(previewTask.id)
+                      setConfirmDeleteId('')
+                      setPreviewTaskId(null)
+                    }}
+                  >
+                    Confirm delete
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={() => setConfirmDeleteId('')}>
+                    Keep
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  variant="ghost-danger"
+                  size="sm"
+                  icon={Trash2}
+                  onClick={() => setConfirmDeleteId(previewTask.id)}
+                >
+                  Delete
+                </Button>
+              )}
               <span className="modal__footer-spacer" />
               <Button variant="secondary" onClick={() => setPreviewTaskId(null)}>Close</Button>
               <Button

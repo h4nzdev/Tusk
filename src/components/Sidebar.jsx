@@ -84,7 +84,11 @@ function NavList({ path, navigate, collapsed, onNavigate, openTaskCount }) {
                       ? 'sidebar-roadmap'
                       : item.to === '/tasks'
                         ? 'sidebar-tasks'
-                        : undefined
+                        : item.to === '/assistant'
+                          ? 'sidebar-assistant'
+                          : item.to === '/sharing'
+                            ? 'sidebar-sharing'
+                            : undefined
                 }
                 onClick={() => {
                   navigate(item.to)

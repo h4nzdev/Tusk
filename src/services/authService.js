@@ -53,6 +53,10 @@ export const authService = {
     return apiRequest('/auth/notifications', { method: 'PATCH', body: { emailNotifications } })
   },
 
+  updateAiModules(patch) {
+    return apiRequest('/auth/ai-modules', { method: 'PATCH', body: patch })
+  },
+
   sendTestEmail() {
     return apiRequest('/auth/test-email', { method: 'POST' })
   },
