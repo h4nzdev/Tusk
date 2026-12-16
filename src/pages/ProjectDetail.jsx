@@ -15,6 +15,7 @@ import {
   Plus,
   Share2,
   Sparkles,
+  Trash2,
   Users,
 } from 'lucide-react'
 import { GithubIcon } from '../components/GithubIcon.jsx'
@@ -48,7 +49,7 @@ const TABS = [
 ]
 
 export function ProjectDetail({ projectId, tab = 'overview' }) {
-  const { projects, tasks, updates, sharing, messages, updateTask, toggleMilestone, addMilestone, removeMilestone, reorderMilestones, addTasksToMilestone, hasPaidPlan, toast } = useApp()
+  const { projects, tasks, updates, sharing, messages, updateTask, toggleMilestone, addMilestone, removeMilestone, reorderMilestones, addTasksToMilestone, deleteProject, hasPaidPlan, toast } = useApp()
   const { navigate } = useRouter()
   const project = projects.find((item) => item.id === projectId)
   const [taskOpen, setTaskOpen] = useState(false)
@@ -62,6 +63,8 @@ export function ProjectDetail({ projectId, tab = 'overview' }) {
   const [dropTargetId, setDropTargetId] = useState('')
   const [editMilestones, setEditMilestones] = useState(false)
   const [milestoneToRemove, setMilestoneToRemove] = useState(null)
+  const [confirmDeleteProject, setConfirmDeleteProject] = useState(false)
+  const [deletingProject, setDeletingProject] = useState(false)
   const [expandedMilestones, setExpandedMilestones] = useState(() => new Set())
 
   const toggleMilestoneTasks = (id) => {
@@ -621,6 +624,14 @@ export function ProjectDetail({ projectId, tab = 'overview' }) {
                     Open project assistant <ArrowRight size={14} aria-hidden="true" />
                   </Button>
                 </section>
+
+                <section className="card">
+                  <h2 className="card__title">Danger zone</h2>
+                  <p className="card__desc">Permanently delete this project along with all its milestones, tasks, updates, and chat messages.</p>
+                  <Button variant="ghost-danger" icon={Trash2} onClick={() => setConfirmDeleteProject(true)}>
+                    Delete project
+                  </Button>
+                </section>
               </aside>
             </div>
           ) : null}
@@ -712,6 +723,25 @@ export function ProjectDetail({ projectId, tab = 'overview' }) {
             : ''
         }
         confirmLabel="Remove milestone"
+      />
+
+      <ConfirmModal
+        open={confirmDeleteProject}
+        onClose={() => { if (!deletingProject) setConfirmDeleteProject(false) }}
+        onConfirm={async () => {
+          if (deletingProject) return
+          setDeletingProject(true)
+          const ok = await deleteProject(project.id)
+          setDeletingProject(false)
+          if (ok) {
+            setConfirmDeleteProject(false)
+            navigate('/projects')
+          }
+        }}
+        title={`Delete "${project.name}"?`}
+        description="This permanently deletes the project and all of its milestones, tasks, updates, and client messages. This cannot be undone."
+        confirmLabel={deletingProject ? 'Deleting…' : 'Delete project'}
+        confirmIcon={Trash2}
       />
     </div>
   )

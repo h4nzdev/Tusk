@@ -10,6 +10,35 @@ import { User } from '../models/User.js';
 const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
 const GROQ_MODELS_URL = 'https://api.groq.com/openai/v1/models';
 
+export function getDailyAiLimit(plan) {
+  const paid = Number(process.env.AI_DAILY_LIMIT_PAID || 30);
+  const free = Number(process.env.AI_DAILY_LIMIT_FREE || 5);
+  return plan === 'paid' ? (Number.isFinite(paid) && paid > 0 ? paid : 30) : (Number.isFinite(free) && free > 0 ? free : 5);
+}
+
+async function consumeAiQuota(reqUser) {
+  if (reqUser.role === 'admin') return { limit: 999, remaining: 999 };
+  const today = new Date().toISOString().slice(0, 10);
+  const limit = getDailyAiLimit(reqUser.plan);
+  const user = await User.findById(reqUser._id);
+  if (!user) throw new AppError('User not found.', 401);
+
+  const usedToday = user.aiUsageDate === today ? Number(user.aiUsageCount || 0) : 0;
+  if (usedToday >= limit) {
+    throw new AppError(
+      reqUser.plan === 'paid'
+        ? `You reached today's AI limit (${limit}/day). It resets tomorrow.`
+        : `Free plan includes ${limit} AI uses per day. Upgrade to Tusk Complete for more.`,
+      429,
+    );
+  }
+
+  user.aiUsageDate = today;
+  user.aiUsageCount = usedToday + 1;
+  await user.save();
+  return { limit, remaining: Math.max(0, limit - user.aiUsageCount) };
+}
+
 const PREFERRED_MODELS = [
   'llama-3.3-70b-versatile',
   'llama-3.1-8b-instant',
@@ -84,6 +113,7 @@ export const chat = asyncHandler(async (req, res) => {
 
   const message = String(req.body.message || '').trim();
   if (!message) throw new AppError('Message is required.', 400);
+  const quota = await consumeAiQuota(req.user);
 
   const projectId = req.body.projectId ? String(req.body.projectId) : null;
   const projectFilter = { owner: req.user._id };
@@ -327,7 +357,7 @@ export const chat = asyncHandler(async (req, res) => {
     sources.push({ kind: 'Update', label: updates[0].title, meta: 'Latest' });
   }
 
-  res.json({ reply, blocks, model, sources });
+  res.json({ reply, blocks, model, sources, aiRemaining: quota.remaining, aiLimit: quota.limit });
 });
 
 export const draftTask = asyncHandler(async (req, res) => {
@@ -338,6 +368,7 @@ export const draftTask = asyncHandler(async (req, res) => {
 
   const prompt = String(req.body.prompt || '').trim();
   if (!prompt) throw new AppError('Prompt is required.', 400);
+  const quota = await consumeAiQuota(req.user);
 
   const projectName = String(req.body.projectName || '').trim();
   const today = new Date().toISOString().slice(0, 10);
@@ -383,6 +414,8 @@ export const draftTask = asyncHandler(async (req, res) => {
 
   res.json({
     model,
+    aiRemaining: quota.remaining,
+    aiLimit: quota.limit,
     task: {
       title: String(parsed.title || '').trim().slice(0, 120),
       description: String(parsed.description || '').trim(),
@@ -411,6 +444,7 @@ export const draftTasks = asyncHandler(async (req, res) => {
   if (!milestoneLabel && !prompt) {
     throw new AppError('Milestone name or prompt is required.', 400);
   }
+  const quota = await consumeAiQuota(req.user);
 
   const messages = [
     {
@@ -456,5 +490,5 @@ export const draftTasks = asyncHandler(async (req, res) => {
     throw new AppError('AI could not generate tasks. Please try again.', 502);
   }
 
-  res.json({ model, titles });
+  res.json({ model, titles, aiRemaining: quota.remaining, aiLimit: quota.limit });
 });

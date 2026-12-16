@@ -301,13 +301,32 @@
 
 .sidebar.is-collapsed .sidebar__top {
   flex-direction: column;
+  align-items: center;
+  justify-content: center;
   gap: 10px;
   padding-bottom: 10px;
 }
 
+.sidebar.is-collapsed .brand {
+  gap: 0;
+  justify-content: center;
+}
+
+.sidebar.is-collapsed .brand__word {
+  display: none;
+}
+
 .sidebar.is-collapsed .nav-item {
   justify-content: center;
-  padding: 10px;
+  gap: 0;
+  padding: 0;
+  width: 44px;
+  height: 44px;
+  margin: 0 auto;
+}
+
+.sidebar.is-collapsed .nav-item__label {
+  display: none;
 }
 
 .sidebar.is-collapsed .sidebar__footer {
@@ -351,6 +370,9 @@
 .topbar {
   position: relative;
   z-index: 25;
+  width: 100%;
+  max-width: 1210px;
+  margin: 0 auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1178,7 +1200,7 @@
 .sidebar__group-label, .sidebar__rule { transition: opacity 0.28s ease 0.06s, margin 0.34s ease, padding 0.34s ease, transform 0.34s ease; }
 .nav-item__label, .nav-item__count, .brand__word, .sidebar__workspace, .sidebar__workspace-text, .sidebar__plan { transition: opacity 0.26s ease 0.05s, transform 0.34s ease; will-change: opacity; }
 .sidebar__collapse svg { transition: transform 0.34s ease; }
-.shell--collapsed .sidebar__collapse svg { transform: rotate(-90deg); }
+.shell--collapsed .sidebar__collapse svg { transform: none; }
 .shell:not(.shell--collapsed) .sidebar__collapse svg { transform: rotate(0deg); }
 @media (prefers-reduced-motion: reduce) { .shell, .sidebar, .sidebar__top, .sidebar__group, .sidebar__footer, .nav-item, .nav-item__label, .nav-item__count, .brand__word, .sidebar__workspace, .sidebar__collapse svg { transition-duration: 0.001ms !important; } }
 

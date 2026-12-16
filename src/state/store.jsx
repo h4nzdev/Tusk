@@ -5,6 +5,7 @@ import {
   clearAuthToken,
   getAuthToken,
   messageService,
+  paymentService,
   projectService,
   setAuthToken,
   taskService,
@@ -366,7 +367,20 @@ export function AppProvider({ children }) {
   }, [])
 
   const purchasePlan = useCallback(
-    ({ method = 'GCash' } = {}) => {
+    async ({ method = 'GCash' } = {}) => {
+      if (getAuthToken()) {
+        try {
+          const res = await paymentService.createCheckout()
+          if (res?.checkoutUrl) {
+            window.location.assign(res.checkoutUrl)
+            return { redirecting: true }
+          }
+          return { error: 'Could not open PayMongo checkout.' }
+        } catch (err) {
+          toast('Checkout failed', 'error', err.message)
+          return { error: err.message }
+        }
+      }
       const email = normalizeEmail(session?.email || profile?.email)
       if (!email) return { error: 'Sign in first, then buy the plan.' }
       const existing = readPurchases()
@@ -385,7 +399,6 @@ export function AppProvider({ children }) {
         purchasedAt: new Date().toISOString(),
       }
       writeJSON(PURCHASES_KEY, [purchase, ...existing])
-      // mark the user's account as a buyer
       const accounts = readJSON(ACCOUNTS_KEY, [])
       writeJSON(ACCOUNTS_KEY, accounts.map((a) => (normalizeEmail(a.email) === email ? { ...a, plan: 'Tusk Complete', purchasedAt: purchase.purchasedAt } : a)))
       refreshAdminData()
@@ -684,6 +697,35 @@ export function AppProvider({ children }) {
         writeJSON(SESSION_KEY, nextSession)
         setSession(nextSession)
         await loadBackendWorkspace(user)
+
+        if (typeof window !== 'undefined') {
+          const params = new URLSearchParams(window.location.search)
+          const paymentStatus = params.get('payment')
+          const purchaseId = params.get('purchase')
+          if (paymentStatus) {
+            if (paymentStatus === 'success' && purchaseId) {
+              try {
+                const verify = await paymentService.verifyPurchase(purchaseId)
+                if (verify?.paid) {
+                  const upgraded = { ...nextSession, plan: 'paid' }
+                  writeJSON(SESSION_KEY, upgraded)
+                  setSession(upgraded)
+                  toast('Payment confirmed!', 'success', 'Tusk Complete is now unlocked.')
+                } else {
+                  toast('Payment pending', 'neutral', 'We will unlock Tusk Complete as soon as PayMongo confirms.')
+                }
+              } catch (err) {
+                toast('Could not verify payment', 'error', err.message)
+              }
+            } else if (paymentStatus === 'cancelled') {
+              toast('Payment cancelled', 'neutral', 'You can upgrade anytime.')
+            }
+            params.delete('payment')
+            params.delete('purchase')
+            const clean = params.toString()
+            window.history.replaceState({}, '', `${window.location.pathname}${clean ? `?${clean}` : ''}`)
+          }
+        }
       } catch (err) {
         if (cancelled) return
         if (err.status === 401) {
@@ -1152,6 +1194,31 @@ export function AppProvider({ children }) {
     [toast],
   )
 
+  const deleteProject = useCallback(
+    async (id) => {
+      if (getAuthToken()) {
+        try {
+          await projectService.remove(id)
+        } catch (err) {
+          toast('Could not delete project', 'error', err.message)
+          return false
+        }
+      }
+      setProjects((current) => current.filter((p) => p.id !== id))
+      setTasks((current) => current.filter((t) => t.projectId !== id))
+      setUpdates((current) => current.filter((u) => u.projectId !== id))
+      setMessages((current) => current.filter((m) => m.projectId !== id))
+      setSharing((current) => {
+        const next = { ...current }
+        delete next[id]
+        return next
+      })
+      toast('Project deleted', 'neutral')
+      return true
+    },
+    [toast],
+  )
+
   const addUpdate = useCallback(
     async (values, status) => {
       if (getAuthToken()) {
@@ -1519,6 +1586,7 @@ export function AppProvider({ children }) {
       undoDeleteTask,
       createProject,
       updateProjectRepo,
+      deleteProject,
       addUpdate,
       editUpdate,
       setShareSettings,
@@ -1570,6 +1638,7 @@ export function AppProvider({ children }) {
       undoDeleteTask,
       createProject,
       updateProjectRepo,
+      deleteProject,
       addUpdate,
       editUpdate,
       setShareSettings,

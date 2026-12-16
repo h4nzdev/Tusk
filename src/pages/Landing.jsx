@@ -305,15 +305,9 @@ export function Landing() {
   const goApp = () => navigate(isAuthenticated ? '/overview' : '/auth')
   const myEmail = String(session?.email || profile?.email || '').toLowerCase()
   const alreadyOwned = isAuthenticated && allPurchases.some((p) => String(p.email).toLowerCase() === myEmail && p.status === 'paid')
-  const buyNow = () => {
+  const buyNow = async () => {
     if (!isAuthenticated) { navigate('/auth'); return }
-    let method = 'GCash'
-    try {
-      const raw = localStorage.getItem('tusk-paymongo-config')
-      const cfg = raw ? JSON.parse(raw) : null
-      if (cfg?.enabled) method = cfg.mode === 'live' ? 'PayMongo (live)' : 'PayMongo (test)'
-    } catch { /* ignore */ }
-    const result = purchasePlan({ method })
+    const result = await purchasePlan({ method: 'PayMongo' })
     if (result?.error) toast(result.error, 'error')
   }
   const scrollToStory = () => {

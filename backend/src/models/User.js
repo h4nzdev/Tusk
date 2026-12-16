@@ -13,6 +13,8 @@ const userSchema = new mongoose.Schema(
     githubAccessToken: { type: String, default: '', select: false },
     googleId: { type: String, default: '', index: true },
     avatar: { type: String, default: '' },
+    aiUsageDate: { type: String, default: '' },
+    aiUsageCount: { type: Number, default: 0 },
   },
   { timestamps: true },
 );

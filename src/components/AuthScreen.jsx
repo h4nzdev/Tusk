@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { motion } from 'framer-motion'
 import { useApp } from '../state/store'
 import { Brand } from './Sidebar'
+import { Button, Modal } from './ui'
 
 function GoogleLogo() {
   return (
@@ -26,10 +27,58 @@ function GoogleLogo() {
   )
 }
 
+const LEGAL_DOCS = {
+  terms: {
+    title: 'Terms of Service',
+    description: 'Effective December 2026 · Tusk Workspace',
+    sections: [
+      {
+        heading: '1. Using Tusk',
+        body: 'Tusk provides project, milestone, task, client-update, and AI assistant tools for developers and small teams. You are responsible for the content you create and share through your workspace and client links.',
+      },
+      {
+        heading: '2. Plans & One-Time Payment',
+        body: 'The Free plan includes 1 project and daily AI limits. Tusk Complete is a one-time payment processed securely through Xendit that unlocks unlimited projects, live client sharing, GitHub OAuth sync, and higher daily AI limits. Daily AI limits apply to keep the service reliable for everyone.',
+      },
+      {
+        heading: '3. Acceptable Use',
+        body: 'Do not abuse AI endpoints, attempt unauthorized access to other users’ workspaces, or share unlawful content via public client links. Accounts that violate these terms may be suspended.',
+      },
+      {
+        heading: '4. Availability',
+        body: 'Tusk is provided "as is". Third-party integrations (Google Sign-In, GitHub API, Groq AI, and Xendit) are subject to their respective uptime and terms.',
+      },
+    ],
+  },
+  privacy: {
+    title: 'Privacy Policy',
+    description: 'Effective December 2026 · How Tusk handles your data',
+    sections: [
+      {
+        heading: '1. What We Collect',
+        body: 'When you sign in with Google, we store your name, email address, Google ID, and profile avatar. We also store the projects, milestones, tasks, updates, and messages you create in MongoDB.',
+      },
+      {
+        heading: '2. GitHub & Third-Party Integrations',
+        body: 'If you connect GitHub, your OAuth access token is encrypted at rest (AES-256-GCM) and used only to read repositories, commits, pull requests, and issues you link. You can disconnect GitHub at any time to delete the stored token.',
+      },
+      {
+        heading: '3. AI Assistant & Payments',
+        body: 'When you use the AI Assistant or AI task drafting, relevant workspace context is sent to Groq to generate your response. Payments are handled by Xendit — Tusk never sees or stores your card or e-wallet credentials.',
+      },
+      {
+        heading: '4. Your Control',
+        body: 'Shared client links are disabled by default and only expose published updates and project progress when you turn sharing on. You can revoke a share link or disconnect integrations at any time.',
+      },
+    ],
+  },
+}
+
 export function AuthScreen() {
-  const { socialLogin, toast } = useApp()
+  const { socialLogin } = useApp()
   const [error, setError] = useState('')
   const [googleBusy, setGoogleBusy] = useState(false)
+  const [legalDoc, setLegalDoc] = useState(null)
 
   const handleSocial = async (provider) => {
     if (googleBusy) return
@@ -42,9 +91,7 @@ export function AuthScreen() {
     }
   }
 
-  const mockLink = (label) => {
-    toast(`${label} is not included in this mock`, 'neutral')
-  }
+  const activeDoc = legalDoc ? LEGAL_DOCS[legalDoc] : null
 
   return (
     <div className="auth-shell">
@@ -87,16 +134,40 @@ export function AuthScreen() {
 
         <p className="auth-terms">
           By continuing you agree to the{' '}
-          <button type="button" className="link-btn" onClick={() => mockLink('Terms')}>
+          <button type="button" className="link-btn" onClick={() => setLegalDoc('terms')}>
             Terms
           </button>{' '}
           and{' '}
-          <button type="button" className="link-btn" onClick={() => mockLink('Privacy Policy')}>
+          <button type="button" className="link-btn" onClick={() => setLegalDoc('privacy')}>
             Privacy Policy
           </button>
           .
         </p>
       </motion.main>
+
+      <Modal
+        open={Boolean(activeDoc)}
+        onClose={() => setLegalDoc(null)}
+        title={activeDoc?.title ?? ''}
+        description={activeDoc?.description ?? ''}
+        footer={
+          <>
+            <span className="modal__footer-spacer" />
+            <Button variant="primary" onClick={() => setLegalDoc(null)}>Close</Button>
+          </>
+        }
+      >
+        {activeDoc ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            {activeDoc.sections.map((section) => (
+              <div key={section.heading} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <h3 style={{ fontSize: 13.5, fontWeight: 650, margin: 0 }}>{section.heading}</h3>
+                <p className="modal__text" style={{ margin: 0 }}>{section.body}</p>
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </Modal>
     </div>
   )
 }

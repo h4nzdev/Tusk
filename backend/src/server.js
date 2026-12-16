@@ -11,6 +11,7 @@ import clientRoutes from './routes/clientRoutes.js';
 import bugRoutes from './routes/bugRoutes.js';
 import githubRoutes from './routes/githubRoutes.js';
 import assistantRoutes from './routes/assistantRoutes.js';
+import paymentRoutes from './routes/paymentRoutes.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
 
 const app = express();
@@ -23,7 +24,14 @@ app.use(
     credentials: true,
   }),
 );
-app.use(express.json({ limit: '1mb' }));
+app.use(
+  express.json({
+    limit: '1mb',
+    verify: (req, _res, buf) => {
+      req.rawBody = buf.toString('utf8');
+    },
+  }),
+);
 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, service: 'tusk-backend' });
@@ -38,6 +46,7 @@ app.use('/api/client', clientRoutes);
 app.use('/api/bugs', bugRoutes);
 app.use('/api/github', githubRoutes);
 app.use('/api/assistant', assistantRoutes);
+app.use('/api/payments', paymentRoutes);
 
 app.use(notFound);
 app.use(errorHandler);

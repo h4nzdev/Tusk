@@ -8,7 +8,11 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 8px;
+  padding: 10px 18px;
+  min-height: 40px;
+  font-size: 13.5px;
+  line-height: 1.2;
   border-radius: 9px;
   border: 1px solid transparent;
   font-weight: 570;
@@ -30,15 +34,15 @@
 }
 
 .btn--md {
-  padding: 7px 13px;
+  padding: 10px 18px;
   font-size: 13.5px;
-  min-height: 34px;
+  min-height: 40px;
 }
 
 .btn--sm {
-  padding: 5px 10px;
+  padding: 7px 13px;
   font-size: 12.5px;
-  min-height: 29px;
+  min-height: 32px;
   border-radius: 8px;
 }
 
@@ -1415,7 +1419,7 @@
 :root[data-theme="dark"] .chip.is-active { color: #05121f; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .chip.is-active { color: #05121f; } }
 .btn { border-radius: 12px; }
-.btn--md { min-height: 38px; padding: 8px 16px; }
+.btn--md { min-height: 40px; padding: 10px 18px; }
 .btn--sm { border-radius: 9px; }
 .btn--primary { border-radius: var(--r-pill); }
 .btn--secondary { border-radius: var(--r-pill); }

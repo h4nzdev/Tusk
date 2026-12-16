@@ -5,7 +5,7 @@ import { useRouter } from './lib/router'
 import { Sidebar, MobileDrawer, MobileNav } from './components/Sidebar'
 import { Topbar } from './components/Topbar'
 import { CommandPalette } from './components/CommandPalette'
-import { ToastStack, EmptyState } from './components/ui'
+import { ToastStack, EmptyState, Modal } from './components/ui'
 import { AuthScreen } from './components/AuthScreen'
 import { SplashScreen } from './components/SplashScreen'
 import { MascotTour, TOUR_KEY } from './components/MascotTour'
@@ -22,7 +22,7 @@ import { Sharing } from './pages/Sharing'
 import { Settings } from './pages/Settings'
 import { Admin } from './pages/Admin'
 import { ClientView } from './pages/ClientView'
-import { Compass, Lock } from 'lucide-react'
+import { Check, Compass, Lock, Sparkles, X } from 'lucide-react'
 import { GithubIcon } from './components/GithubIcon.jsx'
 import { PLAN_PRICE } from './state/store'
 import './styles/layout.css'
@@ -43,14 +43,76 @@ function useMediaQuery(query) {
   return matches
 }
 
+const UPGRADE_NUDGE_KEY = 'tusk-upgrade-nudge-v1'
+
+const PLAN_COMPARISON = [
+  { label: 'Projects', free: '1 project', paid: 'Unlimited projects' },
+  { label: 'Tasks, board & milestones', free: true, paid: true },
+  { label: 'Groq AI assistant & task drafting', free: '5 / day', paid: '30 / day' },
+  { label: 'Live Client Share link & chat', free: false, paid: true },
+  { label: 'GitHub OAuth (private repos)', free: false, paid: true },
+  { label: 'Client updates & history', free: false, paid: true },
+]
+
+function PlanComparison({ onPay, busy }) {
+  return (
+    <div className="plan-compare">
+      <div className="plan-col">
+        <div className="plan-col__head">
+          <p className="plan-col__name">Free</p>
+          <span className="plan-col__badge">Current</span>
+        </div>
+        <p className="plan-col__price">₱0 <span>forever</span></p>
+        <ul className="plan-col__list">
+          {PLAN_COMPARISON.map((row) => (
+            <li key={row.label} className={row.free === false ? 'is-off' : ''}>
+              {row.free === false ? <X size={14} aria-hidden="true" /> : <Check size={14} aria-hidden="true" />}
+              <span>
+                {row.label}
+                {typeof row.free === 'string' ? ` (${row.free})` : ''}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      <div className="plan-col plan-col--pro">
+        <div className="plan-col__head">
+          <p className="plan-col__name">
+            <Sparkles size={14} aria-hidden="true" /> Tusk Complete
+          </p>
+          <span className="plan-col__badge plan-col__badge--pro">One-time</span>
+        </div>
+        <p className="plan-col__price">₱{PLAN_PRICE} <span>pay once, yours forever</span></p>
+        <ul className="plan-col__list">
+          {PLAN_COMPARISON.map((row) => (
+            <li key={row.label}>
+              <Check size={14} aria-hidden="true" />
+              <span>
+                {row.label}
+                {typeof row.paid === 'string' ? ` (${row.paid})` : ''}
+              </span>
+            </li>
+          ))}
+        </ul>
+        <button type="button" className="btn btn--primary plan-col__cta" onClick={onPay} disabled={busy}>
+          {busy ? 'Opening checkout…' : `Unlock Tusk Complete · ₱${PLAN_PRICE}`}
+        </button>
+      </div>
+    </div>
+  )
+}
+
 function Paywall({ title, message }) {
   const { purchasePlan, hasPaidPlan, profile } = useApp()
   const { navigate } = useRouter()
   const [busy, setBusy] = useState(false)
 
-  const pay = () => {
+  const pay = async () => {
+    if (busy) return
     setBusy(true)
-    const result = purchasePlan({ method: 'PayMongo (mock)' })
+    const result = await purchasePlan({ method: 'Xendit' })
+    if (result?.redirecting) return
     setBusy(false)
     if (!result?.error) navigate('/overview')
   }
@@ -61,38 +123,26 @@ function Paywall({ title, message }) {
 
   return (
     <div className="page">
-      <div className="card" style={{ maxWidth: 680, margin: '24px auto', display: 'flex', flexDirection: 'column', gap: 16, padding: 28 }}>
+      <div className="card" style={{ maxWidth: 780, margin: '20px auto', display: 'flex', flexDirection: 'column', gap: 16, padding: 28 }}>
         <p className="eyebrow">Welcome to Tusk</p>
-        <h1 className="page-title" style={{ fontSize: 32, lineHeight: 1.15 }}>{title || `Hi ${name}, you are almost ready!`}</h1>
+        <h1 className="page-title" style={{ fontSize: 30, lineHeight: 1.15 }}>{title || `Hi ${name}, unlock your full workspace`}</h1>
         <p className="page-head__desc" style={{ fontSize: 14.5 }}>
-          {message || 'We are happy to have you here. You can create 1 project for free and set up your account. When you are ready, pay once to unlock sharing and all other features.'}
+          {message || 'Start free with 1 project, or pay ₱99 once via Xendit (GCash, Maya, Card, GrabPay) to unlock everything forever.'}
         </p>
+        <PlanComparison onPay={pay} busy={busy} />
         <div className="admin-banner" role="note" style={{ borderColor: 'rgba(59,130,246,0.18)', background: 'rgba(59,130,246,0.06)' }}>
-          <Lock size={17} aria-hidden="true" />
-          <p><strong>Mock payment.</strong> This is only a test. No real money is charged.</p>
+          <Lock size={16} aria-hidden="true" />
+          <p><strong>Secure checkout via Xendit.</strong> Supports GCash, Maya, Card, GrabPay, and bank transfer. No recurring charges.</p>
         </div>
-        <div className="card" style={{ background: 'var(--surface-2)' }}>
-          <p className="card__title">Tusk Complete</p>
-          <p className="stat__value" style={{ marginTop: 6 }}>₱{PLAN_PRICE}</p>
-          <p className="card__desc">One-time payment. Full access after payment.</p>
-          <ul style={{ margin: '10px 0 0', paddingLeft: 18, color: 'var(--text-secondary)', fontSize: 13, lineHeight: 1.8 }}>
-            <li>Create unlimited projects</li>
-            <li>Share projects with your client</li>
-            <li>Use tasks, updates, GitHub activity, and AI assistant</li>
-          </ul>
-        </div>
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-          <button type="button" className="btn btn--primary" onClick={pay} disabled={busy}>
-            {busy ? 'Processing...' : 'Pay now (mock)'}
-          </button>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
           <button type="button" className="btn btn--secondary" onClick={() => navigate('/projects')}>
             Start with 1 free project
           </button>
           <button type="button" className="btn btn--secondary" onClick={() => navigate('/settings')}>
             Go to Settings
           </button>
+          <span className="muted" style={{ fontSize: 12.5, marginLeft: 'auto' }}>Signed in as {profile?.email || 'user'}.</span>
         </div>
-        <p className="muted" style={{ fontSize: 12.5 }}>Signed in as {profile?.email || 'user'}.</p>
       </div>
     </div>
   )
@@ -100,22 +150,26 @@ function Paywall({ title, message }) {
 
 function Workspace() {
   const { path, segments, query, navigate } = useRouter()
-  const { preferences, setPreferences, toasts, dismissToast, isAuthenticated, authLoading, profile, hasPaidPlan } = useApp()
+  const { preferences, setPreferences, toasts, dismissToast, isAuthenticated, authLoading, profile, hasPaidPlan, purchasePlan } = useApp()
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [splash, setSplash] = useState(false)
   const [tour, setTour] = useState(false)
+  const [upgradeModal, setUpgradeModal] = useState(false)
+  const [upgradeBusy, setUpgradeBusy] = useState(false)
   const wasAuthenticated = useRef(false)
   const splashShown = useRef(false)
   const tourCheckedFor = useRef('')
+  const nudgeCheckedFor = useRef('')
   const isMobile = useMediaQuery('(max-width: 900px)')
   const collapsed = preferences.compactSidebar
 
-  // Splash: once on first load (not on client share views), and again right after sign-in.
+  // Splash: once on first load (not on client share views), never twice after authLoading.
   useEffect(() => {
     const isClient = segments[0] === 'client'
     if (authLoading) {
       splashShown.current = true
+      wasAuthenticated.current = true
       return
     }
     if (!splashShown.current && !isClient) {
@@ -156,6 +210,42 @@ function Workspace() {
     }, 350)
     return () => clearTimeout(t)
   }, [splash, isAuthenticated, profile?.email])
+
+  // New free user welcome upgrade popup (shown once per account after splash + tour)
+  useEffect(() => {
+    if (splash || tour || !isAuthenticated || hasPaidPlan || !profile?.email || segments[0] === 'client' || segments[0] === 'upgrade') {
+      return undefined
+    }
+    const key = `${UPGRADE_NUDGE_KEY}:${profile.email.toLowerCase()}`
+    if (nudgeCheckedFor.current === key) return undefined
+    let seen = false
+    try { seen = localStorage.getItem(key) === '1' } catch { seen = false }
+    if (seen) {
+      nudgeCheckedFor.current = key
+      return undefined
+    }
+    const t = setTimeout(() => {
+      nudgeCheckedFor.current = key
+      setUpgradeModal(true)
+    }, 500)
+    return () => clearTimeout(t)
+  }, [splash, tour, isAuthenticated, hasPaidPlan, profile?.email, segments])
+
+  const dismissUpgradeModal = () => {
+    setUpgradeModal(false)
+    if (profile?.email) {
+      try { localStorage.setItem(`${UPGRADE_NUDGE_KEY}:${profile.email.toLowerCase()}`, '1') } catch { /* ignore */ }
+    }
+  }
+
+  const startUpgradeFromModal = async () => {
+    if (upgradeBusy) return
+    setUpgradeBusy(true)
+    const result = await purchasePlan({ method: 'Xendit' })
+    if (result?.redirecting) return
+    setUpgradeBusy(false)
+    if (!result?.error) dismissUpgradeModal()
+  }
 
   useEffect(() => {
     const onKey = (event) => {
@@ -358,6 +448,23 @@ function Workspace() {
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
       <AnimatePresence>{tour ? <MascotTour email={profile?.email || ''} onFinish={() => setTour(false)} /> : null}</AnimatePresence>
       <AnimatePresence>{splash ? <SplashScreen onDone={() => setSplash(false)} /> : null}</AnimatePresence>
+      <Modal
+        open={upgradeModal && !hasPaidPlan}
+        onClose={dismissUpgradeModal}
+        size="lg"
+        title={`Welcome to Tusk, ${(profile?.name || 'there').split(' ')[0]}!`}
+        description="Compare your Free workspace with Tusk Complete — one-time ₱99, no monthly subscription."
+        footer={
+          <>
+            <span className="modal__footer-spacer" />
+            <button type="button" className="btn btn--secondary" onClick={dismissUpgradeModal}>
+              Continue with Free
+            </button>
+          </>
+        }
+      >
+        <PlanComparison onPay={startUpgradeFromModal} busy={upgradeBusy} />
+      </Modal>
     </div>
   )
 }
