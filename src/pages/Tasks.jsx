@@ -510,10 +510,37 @@ export function Tasks() {
                       </button>
                     ) : null}
                   </div>
+                  {(() => {
+                    const milestoneList = Array.isArray(project.milestones) ? project.milestones : []
+                    const knownIds = new Set(milestoneList.map((m) => m.id))
+                    const lanes = [
+                      ...milestoneList.map((m) => ({
+                        id: m.id,
+                        label: m.label,
+                        done: Boolean(m.done),
+                        items: projectTasks.filter((t) => t.milestoneId === m.id),
+                      })),
+                      {
+                        id: '__general__',
+                        label: 'General',
+                        done: false,
+                        items: projectTasks.filter((t) => !t.milestoneId || !knownIds.has(t.milestoneId)),
+                      },
+                    ].filter((lane) => lane.items.length > 0)
+                    return lanes.map((lane) => (
+                      <div key={lane.id} style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingLeft: 10, borderLeft: `2px solid ${lane.done ? 'var(--green, #16a34a)' : 'var(--border)'}` }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <span className={`status-dot status-dot--${lane.done ? 'green' : lane.id === '__general__' ? 'gray' : 'blue'}`} aria-hidden="true" />
+                          <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--text-primary)' }}>{lane.label}</span>
+                          <span className="board-col__count">
+                            {lane.items.filter((t) => t.status === 'Completed').length}/{lane.items.length}
+                          </span>
+                          {lane.done ? <Badge tone="green">Milestone complete</Badge> : null}
+                        </div>
                   <div className="board">
                     {taskStatuses.map((status) => {
-                      const colKey = `${project.id}:${status}`
-                      const group = sortByDue(projectTasks.filter((task) => task.status === status))
+                      const colKey = `${project.id}:${lane.id}:${status}`
+                      const group = sortByDue(lane.items.filter((task) => task.status === status))
                       return (
                         <section
                           key={colKey}
@@ -549,6 +576,9 @@ export function Tasks() {
                       )
                     })}
                   </div>
+                      </div>
+                    ))
+                  })()}
                 </div>
               ))
             })()}

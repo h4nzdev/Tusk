@@ -35,7 +35,7 @@ import {
   taskStats,
   tasksForProject,
 } from '../lib/derive'
-import { Avatar, Badge, Button } from '../components/ui'
+import { Avatar, Badge, Button, Select } from '../components/ui'
 import { TaskDialog } from '../components/TaskParts'
 import { GithubIcon } from '../components/GithubIcon.jsx'
 
@@ -118,8 +118,23 @@ export function Overview() {
   const [taskProjectId, setTaskProjectId] = useState(null)
   const [taskMilestoneId, setTaskMilestoneId] = useState('')
   const streakUser = String(session?.id || session?.email || profile?.email || '').trim().toLowerCase()
+  const highlightKey = `tusk-highlight-project:${streakUser || 'guest'}`
+  const [highlightProjectId, setHighlightProjectId] = useState(() => {
+    try {
+      return localStorage.getItem(highlightKey) || 'auto'
+    } catch {
+      return 'auto'
+    }
+  })
   const streak = useMemo(() => readWeekStreak(streakUser), [streakUser])
   const rootRef = useRef(null)
+
+  const selectHighlightProject = (id) => {
+    setHighlightProjectId(id)
+    try {
+      localStorage.setItem(highlightKey, id)
+    } catch { /* ignore */ }
+  }
 
   useEffect(() => {
     if (!streakUser) return
@@ -128,16 +143,22 @@ export function Overview() {
     } catch { /* ignore */ }
   }, [streakUser, streak.list])
 
-  const currentTask = pickCurrentTask(tasks)
-  const currentProject = currentTask ? projects.find((p) => p.id === currentTask.projectId) ?? null : null
-  const focusProject = currentProject ?? projects.find((p) => p.status !== 'Completed') ?? projects[0] ?? null
+  const pinnedProject =
+    highlightProjectId !== 'auto' ? projects.find((p) => p.id === highlightProjectId) ?? null : null
+  const scopedTasks = pinnedProject ? tasksForProject(tasks, pinnedProject.id) : tasks
+  const currentTask = pickCurrentTask(scopedTasks)
+  const currentProject =
+    pinnedProject ?? (currentTask ? projects.find((p) => p.id === currentTask.projectId) ?? null : null)
+  const focusProject =
+    pinnedProject ?? currentProject ?? projects.find((p) => p.status !== 'Completed') ?? projects[0] ?? null
 
   const activeProjects = projects.filter((p) => p.status !== 'Completed')
   const open = openTasks(tasks)
+  const scopedOpen = openTasks(scopedTasks)
   const overdueTasks = tasks.filter((t) => isOverdue(t.due, t.status))
   const inProgress = tasks.filter((t) => t.status === 'In progress')
   const completed = tasks.filter((t) => t.status === 'Completed')
-  const stripTasks = sortByDue(open).slice(0, 7)
+  const stripTasks = sortByDue(scopedOpen).slice(0, 7)
 
   const focusStats = focusProject ? taskStats(tasksForProject(tasks, focusProject.id)) : null
   const focusPercent = focusProject ? projectProgress(tasks, focusProject) : 0
@@ -204,6 +225,19 @@ export function Overview() {
         </div>
         {hasProjects ? (
           <div className="page-head__actions">
+            <Select
+              id="overview-highlight-project"
+              aria-label="Highlight project"
+              value={pinnedProject ? pinnedProject.id : 'auto'}
+              onChange={(val) => selectHighlightProject(val)}
+              options={[
+                { value: 'auto', label: 'Highlight: Auto · Next up' },
+                ...projects.map((proj) => ({
+                  value: proj.id,
+                  label: `Project: ${proj.name}${proj.client ? ` (${proj.client})` : ''}`,
+                })),
+              ]}
+            />
             <Button variant="secondary" icon={FileText} onClick={() => navigate('/updates/new')}>Write update</Button>
             <Button variant="primary" icon={Plus} onClick={() => openDialogFor(null)}>New task</Button>
           </div>
@@ -221,13 +255,25 @@ export function Overview() {
             transition={{ type: 'spring', stiffness: 300, damping: 24 }}
           >
             <Zap className="hero-task__watermark" aria-hidden="true" />
-            <p className="hero-task__meta">
-              {currentProject ? `${currentProject.client} · ${currentProject.name}` : 'Current task'}
-              {' · '}{currentTask.status}
-              {currentOverdue ? ` · Overdue ${formatDue(currentTask.due)}` : currentTask.due ? ` · Due ${formatDue(currentTask.due)}` : ''}
-            </p>
-            <h2 className="hero-task__title">{currentTask.title}</h2>
-            <p className="hero-task__desc">
+            <div className="hero-task__top">
+              {currentProject ? (
+                <button
+                  type="button"
+                  className="hero-task__project-pill"
+                  onClick={() => navigate(`/projects/${currentProject.id}`)}
+                  title={`Open project: ${currentProject.name}${currentProject.client ? ` (${currentProject.client})` : ''}`}
+                >
+                  <FolderClosed size={12} aria-hidden="true" />
+                  <span>{currentProject.name}{currentProject.client ? ` · ${currentProject.client}` : ''}</span>
+                </button>
+              ) : null}
+              <p className="hero-task__meta">
+                {currentTask.status}
+                {currentOverdue ? ` · Overdue ${formatDue(currentTask.due)}` : currentTask.due ? ` · Due ${formatDue(currentTask.due)}` : ''}
+              </p>
+            </div>
+            <h2 className="hero-task__title" title={currentTask.title}>{currentTask.title}</h2>
+            <p className="hero-task__desc" title={currentTask.description || ''}>
               {currentTask.description || 'No description yet. Open the task to add detail before you start.'}
             </p>
             <div className="hero-task__tags">
@@ -263,8 +309,22 @@ export function Overview() {
         ) : (
           <section className="hero-task hero-task--empty">
             <Zap className="hero-task__watermark" aria-hidden="true" />
-            <p className="hero-task__meta">{hasProjects ? 'Current task' : 'Get started'}</p>
-            <h2 className="hero-task__title">{hasProjects ? 'No open tasks yet' : 'Create your first project'}</h2>
+            <div className="hero-task__top">
+              {pinnedProject ? (
+                <button
+                  type="button"
+                  className="hero-task__project-pill"
+                  onClick={() => navigate(`/projects/${pinnedProject.id}`)}
+                >
+                  <FolderClosed size={12} aria-hidden="true" />
+                  <span>{pinnedProject.name}{pinnedProject.client ? ` · ${pinnedProject.client}` : ''}</span>
+                </button>
+              ) : null}
+              <p className="hero-task__meta">{hasProjects ? 'Current task' : 'Get started'}</p>
+            </div>
+            <h2 className="hero-task__title">
+              {pinnedProject ? `No open tasks in ${pinnedProject.name}` : hasProjects ? 'No open tasks yet' : 'Create your first project'}
+            </h2>
             <p className="hero-task__desc">
               {hasProjects
                 ? 'Add a task and it will show here as your current task to work on next.'
@@ -388,12 +448,12 @@ export function Overview() {
         </aside>
       </div>
 
-      {/* Current tasks strip */}
+      {/* Current tasks list */}
       <section className="home-section js-reveal" aria-label="Current tasks">
         <div className="home-section__head">
           <div>
-            <h2 className="home-section__title">Current tasks</h2>
-            <p className="home-section__desc">Open work, in due-date order. Tap a card to open the task.</p>
+            <h2 className="home-section__title">Current tasks{pinnedProject ? ` · ${pinnedProject.name}` : ''}</h2>
+            <p className="home-section__desc">Open work, in due-date order. Click a row to open the task.</p>
           </div>
           <button type="button" className="link-btn" onClick={() => navigate('/tasks')}>
             View all tasks <ArrowUpRight size={13} aria-hidden="true" />
@@ -409,35 +469,48 @@ export function Overview() {
             ) : null}
           </div>
         ) : (
-          <div className="task-strip">
-            {stripTasks.map((task) => {
-              const project = projects.find((p) => p.id === task.projectId)
-              const overdue = isOverdue(task.due, task.status)
-              const isCurrent = currentTask?.id === task.id
-              return (
-                <button
-                  key={task.id}
-                  type="button"
-                  className={`task-tile ${isCurrent ? 'is-current' : ''} ${overdue ? 'is-overdue' : ''}`}
-                  onClick={() => openDialogFor(task)}
-                >
-                  <span className={`task-tile__icon task-tile__icon--${STATUS_TONE[task.status]}`} aria-hidden="true">
-                    {task.status === 'Completed' ? <ListChecks size={16} /> : <ListChecks size={16} />}
-                  </span>
-                  <span className="task-tile__title">{task.title}</span>
-                  <span className="task-tile__meta">
-                    {project?.name ?? 'No project'} · {task.status}
-                  </span>
-                  <span className={`task-tile__due ${overdue ? 'is-overdue' : ''}`}>
-                    <CalendarDays size={12} aria-hidden="true" /> {overdue ? `Overdue · ${formatDue(task.due)}` : formatDue(task.due)}
-                  </span>
-                  <span className="task-tile__badges">
-                    <Badge tone={PRIORITY_TONE[task.priority]}>{task.priority}</Badge>
-                    {isCurrent ? <Badge tone="green" dot>Current</Badge> : null}
-                  </span>
-                </button>
-              )
-            })}
+          <div className="card" style={{ padding: '6px 10px' }}>
+            <ul className="mini-tasks" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+              {stripTasks.map((task) => {
+                const project = projects.find((p) => p.id === task.projectId)
+                const milestone = project?.milestones?.find((m) => m.id === task.milestoneId)
+                const overdue = isOverdue(task.due, task.status)
+                const isCurrent = currentTask?.id === task.id
+                return (
+                  <li key={task.id}>
+                    <button
+                      type="button"
+                      className="mini-task"
+                      style={{
+                        padding: '11px 10px',
+                        gap: 12,
+                        ...(isCurrent ? { background: 'var(--green-soft, rgba(22, 163, 74, 0.08))' } : {}),
+                      }}
+                      onClick={() => openDialogFor(task)}
+                    >
+                      <span
+                        className={`mini-task__status mini-task__status--${overdue ? 'red' : STATUS_TONE[task.status]}`}
+                        aria-hidden="true"
+                      />
+                      <span className="mini-task__body">
+                        <span className="mini-task__title" title={task.title}>{task.title}</span>
+                        <span className="mini-task__meta">
+                          {[project?.name ?? 'No project', milestone?.label ?? null, task.status].filter(Boolean).join(' · ')}
+                        </span>
+                      </span>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                        {isCurrent ? <Badge tone="green" dot>Current</Badge> : null}
+                        <Badge tone={PRIORITY_TONE[task.priority]}>{task.priority}</Badge>
+                        <span className={`mini-task__due ${overdue ? 'is-overdue' : ''}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                          <CalendarDays size={12} aria-hidden="true" />
+                          {overdue ? `Overdue · ${formatDue(task.due)}` : formatDue(task.due)}
+                        </span>
+                      </span>
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
           </div>
         )}
       </section>

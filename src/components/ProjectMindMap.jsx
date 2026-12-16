@@ -13,7 +13,7 @@ import {
   Sparkles,
 } from 'lucide-react'
 import { GithubIcon } from './GithubIcon.jsx'
-import { Badge, Button } from './ui'
+import { Badge, Button, Select } from './ui'
 
 const COL_W = 176
 const COL_GAP = 18
@@ -196,19 +196,16 @@ export function ProjectMindMap({
 
         <div className="mindmap__head-right">
           {projects.length > 1 ? (
-            <div className="mindmap__projects" role="group" aria-label="Switch project">
-              {projects.slice(0, 5).map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  className={`mindmap__proj-pill ${p.id === project.id ? 'is-active' : ''}`}
-                  onClick={() => setActiveProjectId(p.id)}
-                  aria-pressed={p.id === project.id}
-                >
-                  {p.name}
-                </button>
-              ))}
-            </div>
+            <Select
+              id="mindmap-project-select"
+              aria-label="Switch project"
+              value={project.id}
+              onChange={(val) => setActiveProjectId(val)}
+              options={projects.map((p) => ({
+                value: p.id,
+                label: `${p.name}${p.client ? ` · ${p.client}` : ''}`,
+              }))}
+            />
           ) : null}
           <button
             type="button"
