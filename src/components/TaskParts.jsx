@@ -6,6 +6,7 @@ import { GithubIcon } from './GithubIcon.jsx'
 import { priorities, taskStatuses } from '../data/mock'
 import { assignee, dueState, formatDue, initialsForName, isOverdue, PRIORITY_TONE, STATUS_TONE } from '../lib/derive'
 import { useApp } from '../state/store'
+import { assistantService, getAuthToken } from '../services'
 import { Avatar, Badge, Button, DatePicker, Field, Modal, Select } from './ui'
 
 function emptyForm(projectId, profile, projects, milestoneId = '') {
@@ -98,6 +99,7 @@ export function TaskDialog({ open, onClose, task, defaultProjectId, defaultMiles
   const [aiInput, setAiInput] = useState('')
   const [aiBusy, setAiBusy] = useState(false)
   const [aiFilled, setAiFilled] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
 
   useEffect(() => {
     if (!open) return
@@ -105,6 +107,7 @@ export function TaskDialog({ open, onClose, task, defaultProjectId, defaultMiles
     setAiInput('')
     setAiBusy(false)
     setAiFilled(false)
+    setConfirmDelete(false)
     if (task) {
       setForm({
         title: task.title,
@@ -125,7 +128,7 @@ export function TaskDialog({ open, onClose, task, defaultProjectId, defaultMiles
 
   const set = (key) => (event) => setForm((current) => ({ ...current, [key]: event.target.value }))
 
-  const runMockAI = (sourceText = aiInput) => {
+  const runAI = async (sourceText = aiInput) => {
     const clean = sourceText.trim()
     if (!clean) {
       setError('Paste a prompt, client note, or issue first to generate a task.')
@@ -133,6 +136,35 @@ export function TaskDialog({ open, onClose, task, defaultProjectId, defaultMiles
     }
     setError('')
     setAiBusy(true)
+
+    if (getAuthToken()) {
+      try {
+        const selectedProject = projects.find((p) => p.id === form.projectId)
+        const res = await assistantService.draftTask({
+          prompt: clean,
+          projectName: selectedProject?.name || '',
+        })
+        const drafted = res?.task || {}
+        setForm((current) => ({
+          ...current,
+          title: drafted.title || current.title,
+          description: drafted.description || current.description,
+          priority: drafted.priority || current.priority,
+          status: drafted.status || current.status,
+          due: drafted.due || current.due,
+          github: drafted.github || current.github,
+        }))
+        setAiFilled(true)
+        toast('Task drafted by Groq AI', 'success')
+      } catch (err) {
+        setError(err.message)
+        toast('AI draft failed', 'error', err.message)
+      } finally {
+        setAiBusy(false)
+      }
+      return
+    }
+
     setTimeout(() => {
       const parsed = parseTaskWithMockAI(clean)
       setForm((current) => ({
@@ -179,21 +211,40 @@ export function TaskDialog({ open, onClose, task, defaultProjectId, defaultMiles
       open={open}
       onClose={onClose}
       title={task ? 'Edit task' : 'New task'}
-      description={task ? 'Changes stay in this browser session.' : 'Add a task to any project in the demo workspace.'}
+      description={
+        getAuthToken()
+          ? task ? 'Changes are saved to your Tusk workspace.' : 'Add a task to any project in your workspace.'
+          : task ? 'Changes stay in this browser session.' : 'Add a task to any project in the demo workspace.'
+      }
       size="lg"
       footer={
         <>
           {task ? (
-            <Button
-              variant="ghost-danger"
-              icon={Trash2}
-              onClick={() => {
-                deleteTask(task.id)
-                onClose()
-              }}
-            >
-              Delete
-            </Button>
+            confirmDelete ? (
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <span className="muted" style={{ fontSize: 12.5 }}>Delete this task?</span>
+                <Button
+                  variant="ghost-danger"
+                  icon={Trash2}
+                  onClick={() => {
+                    deleteTask(task.id)
+                    setConfirmDelete(false)
+                    onClose()
+                  }}
+                >
+                  Confirm delete
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => setConfirmDelete(false)}>Keep</Button>
+              </div>
+            ) : (
+              <Button
+                variant="ghost-danger"
+                icon={Trash2}
+                onClick={() => setConfirmDelete(true)}
+              >
+                Delete
+              </Button>
+            )
           ) : null}
           <span className="modal__footer-spacer" />
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
@@ -209,10 +260,10 @@ export function TaskDialog({ open, onClose, task, defaultProjectId, defaultMiles
                 <Sparkles size={14} aria-hidden="true" />
                 AI Task Assistant
               </span>
-              <span className="task-ai__badge">Mock Gen AI</span>
+              <span className="task-ai__badge">{getAuthToken() ? 'Groq AI' : 'Mock Gen AI'}</span>
             </div>
             <p className="task-ai__hint">
-              Paste a client message, bug report, or AI output — I’ll fill the title, priority, due date, and PR ref.
+              Paste a client message, bug report, or rough note — I’ll fill the title, description, priority, and due date.
             </p>
             <textarea
               className="input input--textarea task-ai__input"
@@ -231,7 +282,7 @@ export function TaskDialog({ open, onClose, task, defaultProjectId, defaultMiles
                     className="task-ai__sample"
                     onClick={() => {
                       setAiInput(sample.text)
-                      runMockAI(sample.text)
+                      runAI(sample.text)
                     }}
                   >
                     {sample.label}
@@ -243,7 +294,7 @@ export function TaskDialog({ open, onClose, task, defaultProjectId, defaultMiles
                 size="sm"
                 icon={Wand2}
                 disabled={aiBusy}
-                onClick={() => runMockAI()}
+                onClick={() => runAI()}
               >
                 {aiBusy ? 'Drafting…' : aiFilled ? 'Re-draft' : 'Generate task'}
               </Button>
@@ -325,18 +376,6 @@ export function TaskDialog({ open, onClose, task, defaultProjectId, defaultMiles
               onChange={(due) => setForm((current) => ({ ...current, due }))}
               placeholder="Pick a due date"
             />
-          </Field>
-          <Field label="GitHub reference" htmlFor="task-github" hint="Optional. Shown as a mock link.">
-            <span className="input-with-icon">
-              <GithubIcon size={15} aria-hidden="true" />
-              <input
-                id="task-github"
-                className="input"
-                value={form.github}
-                onChange={set('github')}
-                placeholder="PR #184 or a commit sha"
-              />
-            </span>
           </Field>
         </div>
       </form>

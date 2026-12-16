@@ -189,6 +189,7 @@ export function UpdateEditor({ updateId }) {
 
   const [form, setForm] = useState(() => ({
     projectId: defaultProject,
+    milestoneId: existing?.milestoneId ?? '',
     title: existing?.title ?? '',
     summary: existing?.summary ?? '',
     completed: (existing?.completed ?? []).join('\n'),
@@ -224,10 +225,17 @@ export function UpdateEditor({ updateId }) {
   }
 
   const project = projects.find((item) => item.id === form.projectId)
-  const projectTasks = tasks.filter((task) => task.projectId === form.projectId).slice(0, 6)
-  const completedTasks = tasks.filter((task) => task.projectId === form.projectId && task.status === 'Completed')
+  const milestones = Array.isArray(project?.milestones) ? project.milestones : []
+  const activeMilestone = milestones.find((m) => m.id === form.milestoneId) ?? null
+  const projectTasks = tasks
+    .filter((task) => task.projectId === form.projectId && (!form.milestoneId || task.milestoneId === form.milestoneId))
+    .slice(0, 8)
+  const completedTasks = tasks.filter(
+    (task) => task.projectId === form.projectId && task.status === 'Completed' && (!form.milestoneId || task.milestoneId === form.milestoneId),
+  )
   const values = {
     projectId: form.projectId,
+    milestoneId: form.milestoneId,
     title: form.title,
     summary: form.summary,
     completed: splitLines(form.completed),
@@ -453,7 +461,10 @@ export function UpdateEditor({ updateId }) {
             <div className="editor-preview">
               <span className="editor-preview__label"><Eye size={13} aria-hidden="true" /> Client preview</span>
               <h1 className="editor-preview__title">{form.title || 'Untitled update'}</h1>
-              <p className="editor-preview__meta">{project?.name} · {project?.client}</p>
+              <p className="editor-preview__meta">
+                {project?.name} · {project?.client}
+                {activeMilestone ? ` · ${activeMilestone.label}` : ''}
+              </p>
               <UpdateBody update={previewUpdate} />
             </div>
           )}
@@ -467,9 +478,20 @@ export function UpdateEditor({ updateId }) {
                 id="update-project"
                 value={form.projectId}
                 onChange={(value) =>
-                  setForm((current) => ({ ...current, projectId: value, relatedTaskIds: [] }))
+                  setForm((current) => ({ ...current, projectId: value, milestoneId: '', relatedTaskIds: [] }))
                 }
                 options={projects.map((item) => ({ value: item.id, label: item.name }))}
+              />
+            </Field>
+            <Field label="Milestone" htmlFor="update-milestone">
+              <Select
+                id="update-milestone"
+                value={form.milestoneId}
+                onChange={(value) => setForm((current) => ({ ...current, milestoneId: value }))}
+                options={[
+                  { value: '', label: 'General (no milestone)' },
+                  ...milestones.map((m) => ({ value: m.id, label: m.label })),
+                ]}
               />
             </Field>
             <Field label="GitHub references" htmlFor="update-github" hint="Comma separated, shown as mock chips.">

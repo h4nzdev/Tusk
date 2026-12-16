@@ -6,6 +6,7 @@ import {
   getProject,
   listProjects,
   removeMilestone,
+  reorderMilestones,
   toggleMilestone,
   updateProject,
 } from '../controllers/projectController.js';
@@ -20,6 +21,7 @@ router.get('/:id', getProject);
 router.patch('/:id', updateProject);
 router.delete('/:id', deleteProject);
 router.post('/:id/milestones', addMilestone);
+router.patch('/:id/milestones/reorder', reorderMilestones);
 router.patch('/:id/milestones/:milestoneId/toggle', toggleMilestone);
 router.delete('/:id/milestones/:milestoneId', removeMilestone);
 

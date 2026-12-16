@@ -108,8 +108,37 @@ export const removeMilestone = asyncHandler(async (req, res) => {
   const milestone = project.milestones.id(req.params.milestoneId);
   if (!milestone) throw new AppError('Milestone not found.', 404);
 
-  await Task.updateMany({ project: project._id, milestoneId: milestone._id }, { $set: { milestoneId: null } });
+  await Promise.all([
+    Task.updateMany({ project: project._id, milestoneId: milestone._id }, { $set: { milestoneId: null } }),
+    Update.updateMany({ project: project._id, milestoneId: milestone._id }, { $set: { milestoneId: null } }),
+  ]);
   milestone.deleteOne();
+  await project.save();
+  res.json({ project });
+});
+
+export const reorderMilestones = asyncHandler(async (req, res) => {
+  const project = await Project.findById(req.params.id);
+  assertOwner(project, req.user._id);
+
+  const ids = Array.isArray(req.body.milestoneIds) ? req.body.milestoneIds.map(String) : [];
+  if (!ids.length) throw new AppError('milestoneIds array is required.', 400);
+
+  const byId = new Map(project.milestones.map((m) => [m._id.toString(), m]));
+  const ordered = [];
+  const seen = new Set();
+  for (const id of ids) {
+    const item = byId.get(id);
+    if (item && !seen.has(id)) {
+      ordered.push(item);
+      seen.add(id);
+    }
+  }
+  for (const item of project.milestones) {
+    if (!seen.has(item._id.toString())) ordered.push(item);
+  }
+
+  project.milestones = ordered;
   await project.save();
   res.json({ project });
 });

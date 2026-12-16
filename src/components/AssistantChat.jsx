@@ -10,6 +10,7 @@ import {
   UserRound,
 } from 'lucide-react'
 import { GithubIcon } from './GithubIcon.jsx'
+import mascot from '../assets/mascot.webp'
 import { assistantPrompts, assistantReplies, fallbackReply } from '../data/mock'
 import { assistantService, getAuthToken } from '../services'
 import { useApp } from '../state/store'
@@ -87,7 +88,7 @@ function GithubBlock({ block }) {
     <div className="genui">
       <div className="genui__head">
         <p className="genui__title"><GithubIcon size={14} aria-hidden="true" /> {block.title}</p>
-        <Badge tone="gray">Sample data</Badge>
+        <Badge tone={block.badge === 'Live' ? 'green' : 'gray'}>{block.badge || 'Sample data'}</Badge>
       </div>
       <ul className="genui-github">
         {block.items.map((item) => (
@@ -296,7 +297,7 @@ function Message({ message }) {
       transition={{ type: 'spring', stiffness: 320, damping: 30 }}
     >
       <span className={`msg__avatar ${isUser ? 'msg__avatar--user' : 'msg__avatar--ai'}`} aria-hidden="true">
-        {isUser ? <UserRound size={15} /> : <Sparkles size={15} />}
+        {isUser ? <UserRound size={15} /> : <img src={mascot} alt="" className="assistant__mascot" />}
       </span>
       <div className="msg__content">
         <div className={`msg__bubble ${isUser ? 'is-user' : ''}`}>
@@ -320,7 +321,9 @@ function Message({ message }) {
 function Loading() {
   return (
     <div className="msg msg--assistant">
-      <span className="msg__avatar msg__avatar--ai" aria-hidden="true"><Sparkles size={15} /></span>
+      <span className="msg__avatar msg__avatar--ai" aria-hidden="true">
+        <img src={mascot} alt="" className="assistant__mascot" />
+      </span>
       <div className="msg__content">
         <div className="msg__bubble msg__bubble--typing" aria-label="Assistant is drafting a reply">
           <span /><span /><span />
@@ -402,6 +405,7 @@ export function AssistantChat({ projectId, compact = false, starterMessage }) {
             id: `a-${Date.now()}`,
             role: 'assistant',
             text: res.reply,
+            blocks: res.blocks,
             sources: res.sources,
             time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           },
@@ -449,7 +453,9 @@ export function AssistantChat({ projectId, compact = false, starterMessage }) {
     <div className={`assistant ${compact ? 'assistant--compact' : ''}`}>
       <div className="assistant__head">
         <div className="assistant__identity">
-          <span className="assistant__mark"><Sparkles size={16} aria-hidden="true" /></span>
+          <span className="assistant__mark">
+            <img src={mascot} alt="" className="assistant__mascot" />
+          </span>
           <span>
             <span className="assistant__name">Project assistant</span>
             <span className="assistant__meta">

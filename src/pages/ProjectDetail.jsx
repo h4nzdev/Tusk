@@ -4,10 +4,13 @@ import {
   ArrowRight,
   CalendarDays,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Clock,
   FileText,
   FolderClosed,
   GitBranch,
+  GripVertical,
   ListChecks,
   Plus,
   Share2,
@@ -17,6 +20,7 @@ import {
 import { GithubIcon } from '../components/GithubIcon.jsx'
 import { useApp } from '../state/store'
 import { useRouter } from '../lib/router'
+import { assistantService, getAuthToken } from '../services'
 import {
   isOverdue,
   openTasks,
@@ -26,7 +30,7 @@ import {
   taskStats,
   tasksForProject,
 } from '../lib/derive'
-import { Badge, Button, DemoTag, EmptyState, Progress, Ring, SectionHeader } from '../components/ui'
+import { Badge, Button, ConfirmModal, DemoTag, EmptyState, Progress, Ring, SectionHeader } from '../components/ui'
 import { TaskDialog, TaskRow } from '../components/TaskParts'
 import { UpdateCard } from '../components/UpdateCard'
 import { AssistantChat } from '../components/AssistantChat'
@@ -36,7 +40,6 @@ import { GithubActivity } from './GithubActivity'
 
 const TABS = [
   { id: 'overview', label: 'Overview' },
-  { id: 'tasks', label: 'Tasks' },
   { id: 'updates', label: 'Updates' },
   { id: 'chat', label: 'Client chat' },
   { id: 'github', label: 'GitHub Activity' },
@@ -45,7 +48,7 @@ const TABS = [
 ]
 
 export function ProjectDetail({ projectId, tab = 'overview' }) {
-  const { projects, tasks, updates, sharing, messages, updateTask, toggleMilestone, addMilestone, removeMilestone, addTasksToMilestone, hasPaidPlan, toast } = useApp()
+  const { projects, tasks, updates, sharing, messages, updateTask, toggleMilestone, addMilestone, removeMilestone, reorderMilestones, addTasksToMilestone, hasPaidPlan, toast } = useApp()
   const { navigate } = useRouter()
   const project = projects.find((item) => item.id === projectId)
   const [taskOpen, setTaskOpen] = useState(false)
@@ -54,6 +57,48 @@ export function ProjectDetail({ projectId, tab = 'overview' }) {
   const [newMilestone, setNewMilestone] = useState('')
   const [bulkMilestoneId, setBulkMilestoneId] = useState('')
   const [bulkText, setBulkText] = useState('')
+  const [bulkAiBusy, setBulkAiBusy] = useState(false)
+  const [dragMilestoneId, setDragMilestoneId] = useState('')
+  const [dropTargetId, setDropTargetId] = useState('')
+  const [editMilestones, setEditMilestones] = useState(false)
+  const [milestoneToRemove, setMilestoneToRemove] = useState(null)
+  const [expandedMilestones, setExpandedMilestones] = useState(() => new Set())
+
+  const toggleMilestoneTasks = (id) => {
+    setExpandedMilestones((current) => {
+      const next = new Set(current)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  const generateMilestoneTasks = async (milestone, linkedTasks) => {
+    if (bulkAiBusy) return
+    if (!getAuthToken()) {
+      toast('Sign in to use Groq AI', 'error', 'AI task generation requires a backend session.')
+      return
+    }
+    setBulkAiBusy(true)
+    try {
+      const res = await assistantService.draftTasks({
+        milestoneLabel: milestone.label,
+        projectName: project.name,
+        projectDescription: project.description || '',
+        prompt: bulkText.trim(),
+        existingTitles: linkedTasks.map((t) => t.title),
+      })
+      const titles = Array.isArray(res?.titles) ? res.titles : []
+      if (titles.length) {
+        setBulkText(titles.join('\n'))
+        toast(`Generated ${titles.length} tasks`, 'success', 'Review or edit, then click Add tasks.')
+      }
+    } catch (err) {
+      toast('AI generation failed', 'error', err.message)
+    } finally {
+      setBulkAiBusy(false)
+    }
+  }
 
   if (!project) {
     return (
@@ -165,7 +210,6 @@ export function ProjectDetail({ projectId, tab = 'overview' }) {
               ) : null}
               <span className="project-tab__label">
                 {item.label}
-                {item.id === 'tasks' ? <span className="project-tab__count">{stats.total}</span> : null}
                 {item.id === 'chat' && projectMessages.length > 0 ? <span className="project-tab__count">{projectMessages.length}</span> : null}
                 {item.id === 'updates' ? <span className="project-tab__count">{projectUpdates.length}</span> : null}
               </span>
@@ -216,8 +260,26 @@ export function ProjectDetail({ projectId, tab = 'overview' }) {
                     title="Milestones"
                     description={
                       milestones.length
-                        ? `${completedMilestones} of ${milestones.length} complete · Check off phases or add tasks under each`
+                        ? editMilestones
+                          ? 'Drag milestones by the handle to reorder, then click Done.'
+                          : `${completedMilestones} of ${milestones.length} complete · Check off phases or add tasks under each`
                         : 'Create milestones for this project, then check them off or add tasks under each.'
+                    }
+                    action={
+                      milestones.length > 1 ? (
+                        <Button
+                          variant={editMilestones ? 'primary' : 'secondary'}
+                          size="sm"
+                          icon={GripVertical}
+                          onClick={() => {
+                            setEditMilestones((value) => !value)
+                            setDragMilestoneId('')
+                            setDropTargetId('')
+                          }}
+                        >
+                          {editMilestones ? 'Done' : 'Edit order'}
+                        </Button>
+                      ) : null
                     }
                   />
                   {milestones.length === 0 ? (
@@ -231,8 +293,65 @@ export function ProjectDetail({ projectId, tab = 'overview' }) {
                         const state = isDone ? 'done' : linked.length > 0 ? 'active' : 'todo'
                         const milestonePercent = isDone ? 100 : linked.length ? Math.round((linkedDone / linked.length) * 100) : 0
                         const addingBulk = bulkMilestoneId === milestone.id
+                        const isDragging = dragMilestoneId === milestone.id
+                        const isDropTarget = dropTargetId === milestone.id && dragMilestoneId && dragMilestoneId !== milestone.id
                         return (
-                          <li key={milestone.id} className={`milestone milestone--${state}`}>
+                          <li
+                            key={milestone.id}
+                            className={`milestone milestone--${state} ${isDragging ? 'is-dragging' : ''} ${isDropTarget ? 'is-drop-target' : ''}`}
+                            draggable={editMilestones}
+                            onDragStart={
+                              editMilestones
+                                ? (event) => {
+                                    setDragMilestoneId(milestone.id)
+                                    event.dataTransfer.effectAllowed = 'move'
+                                    event.dataTransfer.setData('text/plain', milestone.id)
+                                  }
+                                : undefined
+                            }
+                            onDragOver={
+                              editMilestones
+                                ? (event) => {
+                                    event.preventDefault()
+                                    event.dataTransfer.dropEffect = 'move'
+                                    if (dropTargetId !== milestone.id) setDropTargetId(milestone.id)
+                                  }
+                                : undefined
+                            }
+                            onDragLeave={
+                              editMilestones
+                                ? () => {
+                                    if (dropTargetId === milestone.id) setDropTargetId('')
+                                  }
+                                : undefined
+                            }
+                            onDrop={
+                              editMilestones
+                                ? (event) => {
+                                    event.preventDefault()
+                                    const fromId = dragMilestoneId || event.dataTransfer.getData('text/plain')
+                                    if (fromId && fromId !== milestone.id) {
+                                      reorderMilestones(project.id, fromId, milestone.id)
+                                    }
+                                    setDragMilestoneId('')
+                                    setDropTargetId('')
+                                  }
+                                : undefined
+                            }
+                            onDragEnd={
+                              editMilestones
+                                ? () => {
+                                    setDragMilestoneId('')
+                                    setDropTargetId('')
+                                  }
+                                : undefined
+                            }
+                          >
+                            {editMilestones ? (
+                              <span className="milestone__drag" aria-hidden="true" title="Drag to reorder">
+                                <GripVertical size={14} />
+                              </span>
+                            ) : null}
                             <button
                               type="button"
                               className="milestone__dot"
@@ -274,18 +393,40 @@ export function ProjectDetail({ projectId, tab = 'overview' }) {
                                   <button
                                     type="button"
                                     className="milestone__remove"
-                                    onClick={() => removeMilestone(project.id, milestone.id)}
+                                    onClick={() => setMilestoneToRemove(milestone)}
                                     aria-label={`Remove milestone ${milestone.label}`}
                                   >
                                     ×
                                   </button>
                                 </div>
                               </div>
-                              <span className="milestone__meta">
-                                {milestonePercent}% · {isDone ? 'Complete' : linked.length ? 'In progress' : 'Not started'}
-                                {linked.length ? ` · ${linkedDone}/${linked.length} tasks done` : ' · No tasks yet'}
-                              </span>
-                              {linked.length > 0 ? (
+                              <div className="milestone__meta-row">
+                                <span className="milestone__meta">
+                                  {milestonePercent}% · {isDone ? 'Complete' : linked.length ? 'In progress' : 'Not started'}
+                                  {linked.length ? ` · ${linkedDone}/${linked.length} tasks done` : ' · No tasks yet'}
+                                </span>
+                                {linked.length > 0 ? (
+                                  <button
+                                    type="button"
+                                    className="milestone__toggle-tasks"
+                                    onClick={() => toggleMilestoneTasks(milestone.id)}
+                                    aria-expanded={expandedMilestones.has(milestone.id)}
+                                  >
+                                    {expandedMilestones.has(milestone.id) ? (
+                                      <>
+                                        <ChevronDown size={13} aria-hidden="true" />
+                                        Hide tasks
+                                      </>
+                                    ) : (
+                                      <>
+                                        <ChevronRight size={13} aria-hidden="true" />
+                                        Show {linked.length} {linked.length === 1 ? 'task' : 'tasks'}
+                                      </>
+                                    )}
+                                  </button>
+                                ) : null}
+                              </div>
+                              {linked.length > 0 && expandedMilestones.has(milestone.id) ? (
                                 <div className="milestone__tasks">
                                   {linked.map((t) => (
                                     <span
@@ -320,16 +461,27 @@ export function ProjectDetail({ projectId, tab = 'overview' }) {
                                   <textarea
                                     id={`bulk-input-${milestone.id}`}
                                     className="input input--textarea milestone-bulk__input"
-                                    rows={3}
+                                    rows={4}
                                     value={bulkText}
                                     onChange={(event) => setBulkText(event.target.value)}
-                                    placeholder={'Design homepage\nBuild API\nWrite tests'}
+                                    placeholder={'Paste notes or leave blank and click Generate with AI, or type one task per line…'}
                                   />
                                   <div className="milestone-bulk__actions">
-                                    <Button variant="secondary" size="sm" type="button" onClick={() => { setBulkMilestoneId(''); setBulkText('') }}>
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
+                                      type="button"
+                                      icon={Sparkles}
+                                      disabled={bulkAiBusy}
+                                      onClick={() => generateMilestoneTasks(milestone, linked)}
+                                    >
+                                      {bulkAiBusy ? 'Generating…' : 'Generate with AI'}
+                                    </Button>
+                                    <span style={{ flex: 1 }} />
+                                    <Button variant="secondary" size="sm" type="button" onClick={() => { setBulkMilestoneId(''); setBulkText('') }} disabled={bulkAiBusy}>
                                       Cancel
                                     </Button>
-                                    <Button variant="primary" size="sm" type="submit" icon={Plus} disabled={!bulkText.trim()}>
+                                    <Button variant="primary" size="sm" type="submit" icon={Plus} disabled={bulkAiBusy || !bulkText.trim()}>
                                       Add tasks
                                     </Button>
                                   </div>
@@ -367,7 +519,7 @@ export function ProjectDetail({ projectId, tab = 'overview' }) {
                   <SectionHeader
                     title="Open work"
                     description={`${openTasks(projectTasks).length} tasks remaining`}
-                    action={<button type="button" className="link-btn" onClick={() => navigate(`/projects/${project.id}/tasks`)}>All tasks</button>}
+                    action={<button type="button" className="link-btn" onClick={() => navigate('/tasks')}>All tasks</button>}
                   />
                   <div className="task-group__rows">
                     {openTasks(projectTasks).slice(0, 4).map((task) => (
@@ -473,40 +625,6 @@ export function ProjectDetail({ projectId, tab = 'overview' }) {
             </div>
           ) : null}
 
-          {activeTab === 'tasks' ? (
-            <div className="stack">
-              <div className="section-bar">
-                <p className="muted">{stats.total} tasks · {stats.completed} complete · {overdue.length} overdue</p>
-                <Button variant="primary" size="sm" icon={Plus} onClick={() => { setEditing(null); setTaskOpen(true) }}>Add task</Button>
-              </div>
-              {(['To do', 'In progress', 'In review', 'Completed']).map((status) => {
-                const group = projectTasks.filter((task) => task.status === status)
-                if (!group.length) return null
-                return (
-                  <section className="card card--flush" key={status}>
-                    <SectionHeader
-                      title={status}
-                      description={`${group.length} task${group.length === 1 ? '' : 's'}`}
-                    />
-                    <div className="task-group__rows">
-                      {group.map((task) => (
-                        <TaskRow
-                          key={task.id}
-                          task={task}
-                          onOpen={openTask}
-                          onStatusChange={(item, next) => updateTask(item.id, { status: next })}
-                        />
-                      ))}
-                    </div>
-                  </section>
-                )
-              })}
-              {projectTasks.length === 0 ? (
-                <EmptyState icon={ListChecks} title="No tasks yet" description="Add the first task for this project." action={<Button variant="secondary" onClick={() => { setEditing(null); setTaskOpen(true) }}>Add task</Button>} />
-              ) : null}
-            </div>
-          ) : null}
-
           {activeTab === 'updates' ? (
             <div className="stack">
               <div className="section-bar">
@@ -578,6 +696,22 @@ export function ProjectDetail({ projectId, tab = 'overview' }) {
         task={editing}
         defaultProjectId={project.id}
         defaultMilestoneId={milestoneForTask}
+      />
+
+      <ConfirmModal
+        open={Boolean(milestoneToRemove)}
+        onClose={() => setMilestoneToRemove(null)}
+        onConfirm={() => {
+          if (milestoneToRemove) removeMilestone(project.id, milestoneToRemove.id)
+          setMilestoneToRemove(null)
+        }}
+        title="Remove milestone?"
+        description={
+          milestoneToRemove
+            ? `Remove "${milestoneToRemove.label}" from ${project.name}? Any tasks under it will stay in the project without a milestone.`
+            : ''
+        }
+        confirmLabel="Remove milestone"
       />
     </div>
   )

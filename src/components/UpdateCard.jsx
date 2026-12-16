@@ -63,6 +63,7 @@ export function UpdateBody({ update, compact = false }) {
 }
 
 export function UpdateCard({ update, project, onOpen, onPublish }) {
+  const milestone = project?.milestones?.find((m) => m.id === update.milestoneId) ?? null
   return (
     <article className="update-card">
       <span className="update-card__icon" aria-hidden="true">
@@ -71,6 +72,7 @@ export function UpdateCard({ update, project, onOpen, onPublish }) {
       <div className="update-card__main">
         <div className="update-card__head">
           <span className="update-card__project">{project?.name ?? 'Project'}</span>
+          {milestone ? <Badge tone="blue">{milestone.label}</Badge> : null}
           <Badge tone={update.status === 'published' ? 'green' : 'orange'} dot>
             {update.status === 'published' ? 'Published' : 'Draft'}
           </Badge>

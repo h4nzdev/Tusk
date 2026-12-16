@@ -20,7 +20,7 @@ export const listUpdates = asyncHandler(async (req, res) => {
 });
 
 export const createUpdate = asyncHandler(async (req, res) => {
-  const { projectId, title, summary, completed, inProgress, blockers, status } = req.body;
+  const { projectId, milestoneId, title, summary, completed, inProgress, blockers, status } = req.body;
   if (!projectId || !title) throw new AppError('Project and title are required.', 400);
 
   await getOwnedProject(projectId, req.user._id);
@@ -28,6 +28,7 @@ export const createUpdate = asyncHandler(async (req, res) => {
   const update = await Update.create({
     project: projectId,
     owner: req.user._id,
+    milestoneId: milestoneId || null,
     title,
     summary: summary || '',
     completed: Array.isArray(completed) ? completed : [],
@@ -43,7 +44,7 @@ export const updateUpdate = asyncHandler(async (req, res) => {
   const update = await Update.findOne({ _id: req.params.id, owner: req.user._id });
   if (!update) throw new AppError('Update not found.', 404);
 
-  const fields = ['title', 'summary', 'completed', 'inProgress', 'blockers', 'status'];
+  const fields = ['milestoneId', 'title', 'summary', 'completed', 'inProgress', 'blockers', 'status'];
   for (const field of fields) {
     if (req.body[field] !== undefined) update[field] = req.body[field];
   }

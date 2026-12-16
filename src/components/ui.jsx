@@ -250,13 +250,41 @@ export function Modal({ open, onClose, title, description, children, footer, siz
               </div>
               <IconButton label="Close dialog" icon={X} onClick={onClose} />
             </header>
-            <div className="modal__body">{children}</div>
+            {children ? <div className="modal__body">{children}</div> : null}
             {footer ? <footer className="modal__footer">{footer}</footer> : null}
           </motion.div>
         </motion.div>
       ) : null}
     </AnimatePresence>,
     document.body,
+  )
+}
+
+export function ConfirmModal({
+  open,
+  onClose,
+  onConfirm,
+  title,
+  description,
+  confirmLabel = 'Confirm',
+  cancelLabel = 'Cancel',
+  confirmVariant = 'ghost-danger',
+  confirmIcon,
+}) {
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={title}
+      description={description}
+      footer={
+        <>
+          <span className="modal__footer-spacer" />
+          <Button variant="secondary" onClick={onClose}>{cancelLabel}</Button>
+          <Button variant={confirmVariant} icon={confirmIcon} onClick={onConfirm}>{confirmLabel}</Button>
+        </>
+      }
+    />
   )
 }
 

@@ -144,6 +144,7 @@ export function mapApiUpdate(doc, prev, fallbackAuthor = 'You') {
   return {
     id: toId(doc._id || doc.id),
     projectId: toId(doc.project || doc.projectId || prev?.projectId),
+    milestoneId: toId(doc.milestoneId ?? prev?.milestoneId),
     title: doc.title ?? prev?.title ?? '',
     summary: doc.summary ?? prev?.summary ?? '',
     completed: Array.isArray(doc.completed) ? doc.completed : (prev?.completed ?? []),
@@ -302,6 +303,7 @@ export function AppProvider({ children }) {
   const [allBugReports, setAllBugReports] = useState(() => readBugReports())
   const timers = useRef(new Map())
   const hydratedFor = useRef(null)
+  const deletedTasksRef = useRef([])
 
   const hasPaidPlan = useMemo(() => {
     if (session?.plan === 'paid') return true
@@ -953,11 +955,13 @@ export function AppProvider({ children }) {
 
   const deleteTask = useCallback(
     async (id) => {
+      const target = tasks.find((task) => task.id === id)
       if (getAuthToken()) {
         try {
           await taskService.remove(id)
           setTasks((current) => current.filter((task) => task.id !== id))
-          toast('Task deleted', 'neutral')
+          if (target) deletedTasksRef.current = [...deletedTasksRef.current.slice(-9), target]
+          toast('Task deleted', 'neutral', 'Press Ctrl+Z to undo')
           return
         } catch (err) {
           toast('Could not delete task', 'error', err.message)
@@ -965,10 +969,54 @@ export function AppProvider({ children }) {
         }
       }
       setTasks((current) => current.filter((task) => task.id !== id))
-      toast('Task deleted', 'neutral')
+      if (target) deletedTasksRef.current = [...deletedTasksRef.current.slice(-9), target]
+      toast('Task deleted', 'neutral', 'Press Ctrl+Z to undo')
     },
-    [toast],
+    [tasks, toast],
   )
+
+  const undoDeleteTask = useCallback(async () => {
+    const last = deletedTasksRef.current.pop()
+    if (!last) return null
+    if (getAuthToken()) {
+      try {
+        const res = await taskService.create({
+          projectId: last.projectId,
+          milestoneId: last.milestoneId || null,
+          title: last.title,
+          description: last.description || '',
+          status: last.status || 'To do',
+          priority: last.priority || 'Medium',
+          dueDate: last.due || null,
+        })
+        const restored = mapApiTask(res.task, last)
+        setTasks((current) => [restored, ...current])
+        toast('Task restored', 'success', restored.title)
+        return restored
+      } catch (err) {
+        deletedTasksRef.current.push(last)
+        toast('Could not restore task', 'error', err.message)
+        return null
+      }
+    }
+    setTasks((current) => [last, ...current])
+    toast('Task restored', 'success', last.title)
+    return last
+  }, [toast])
+
+  useEffect(() => {
+    const onKeyDown = (event) => {
+      if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return
+      if (event.key.toLowerCase() !== 'z') return
+      const tag = event.target?.tagName?.toLowerCase()
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || event.target?.isContentEditable) return
+      if (deletedTasksRef.current.length === 0) return
+      event.preventDefault()
+      undoDeleteTask()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [undoDeleteTask])
 
   const createProject = useCallback(
     async (values) => {
@@ -1110,6 +1158,7 @@ export function AppProvider({ children }) {
         try {
           const res = await updateService.create({
             projectId: values.projectId,
+            milestoneId: values.milestoneId || null,
             title: values.title.trim(),
             summary: (values.summary || '').trim(),
             completed: values.completed,
@@ -1142,6 +1191,7 @@ export function AppProvider({ children }) {
       const update = {
         id: `up-${Date.now()}`,
         projectId: values.projectId,
+        milestoneId: values.milestoneId ?? '',
         title: values.title.trim(),
         summary: values.summary.trim(),
         completed: values.completed,
@@ -1172,6 +1222,7 @@ export function AppProvider({ children }) {
       if (getAuthToken()) {
         try {
           const apiPatch = {}
+          if (values?.milestoneId !== undefined) apiPatch.milestoneId = values.milestoneId || null
           if (values?.title !== undefined) apiPatch.title = values.title
           if (values?.summary !== undefined) apiPatch.summary = values.summary
           if (values?.completed !== undefined) apiPatch.completed = values.completed
@@ -1320,6 +1371,9 @@ export function AppProvider({ children }) {
           setTasks((current) =>
             current.map((task) => (task.milestoneId === milestoneId ? { ...task, milestoneId: '' } : task)),
           )
+          setUpdates((current) =>
+            current.map((u) => (u.milestoneId === milestoneId ? { ...u, milestoneId: '' } : u)),
+          )
           return
         } catch (err) {
           toast('Could not remove milestone', 'error', err.message)
@@ -1336,6 +1390,42 @@ export function AppProvider({ children }) {
       setTasks((current) =>
         current.map((task) => (task.milestoneId === milestoneId ? { ...task, milestoneId: '' } : task)),
       )
+      setUpdates((current) =>
+        current.map((u) => (u.milestoneId === milestoneId ? { ...u, milestoneId: '' } : u)),
+      )
+    },
+    [toast],
+  )
+
+  const reorderMilestones = useCallback(
+    async (projectId, fromId, toId) => {
+      if (!projectId || !fromId || !toId || fromId === toId) return
+      let orderedIds = null
+      setProjects((current) =>
+        current.map((project) => {
+          if (project.id !== projectId) return project
+          const list = Array.isArray(project.milestones) ? [...project.milestones] : []
+          const fromIdx = list.findIndex((m) => m.id === fromId)
+          const toIdx = list.findIndex((m) => m.id === toId)
+          if (fromIdx === -1 || toIdx === -1) return project
+          const [moved] = list.splice(fromIdx, 1)
+          list.splice(toIdx, 0, moved)
+          orderedIds = list.map((m) => m.id)
+          return { ...project, milestones: list }
+        }),
+      )
+      if (getAuthToken() && orderedIds?.length) {
+        try {
+          const res = await projectService.reorderMilestones(projectId, orderedIds)
+          if (res?.project) {
+            setProjects((current) =>
+              current.map((project) => (project.id === projectId ? mapApiProject(res.project, project) : project)),
+            )
+          }
+        } catch (err) {
+          toast('Could not save milestone order', 'error', err.message)
+        }
+      }
     },
     [toast],
   )
@@ -1426,6 +1516,7 @@ export function AppProvider({ children }) {
       createTask,
       updateTask,
       deleteTask,
+      undoDeleteTask,
       createProject,
       updateProjectRepo,
       addUpdate,
@@ -1436,6 +1527,7 @@ export function AppProvider({ children }) {
       toggleMilestone,
       addMilestone,
       removeMilestone,
+      reorderMilestones,
       addTasksToMilestone,
       sendProjectMessage,
     }),
@@ -1475,6 +1567,7 @@ export function AppProvider({ children }) {
       createTask,
       updateTask,
       deleteTask,
+      undoDeleteTask,
       createProject,
       updateProjectRepo,
       addUpdate,
@@ -1485,6 +1578,7 @@ export function AppProvider({ children }) {
       toggleMilestone,
       addMilestone,
       removeMilestone,
+      reorderMilestones,
       addTasksToMilestone,
       sendProjectMessage,
     ],

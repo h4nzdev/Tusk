@@ -114,6 +114,10 @@ function Workspace() {
   // Splash: once on first load (not on client share views), and again right after sign-in.
   useEffect(() => {
     const isClient = segments[0] === 'client'
+    if (authLoading) {
+      splashShown.current = true
+      return
+    }
     if (!splashShown.current && !isClient) {
       splashShown.current = true
       setSplash(true)
@@ -125,12 +129,12 @@ function Workspace() {
       wasAuthenticated.current = false
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAuthenticated, segments[0]])
+  }, [isAuthenticated, authLoading, segments[0]])
 
   // Splash auto-hide (and tour starts right after it).
   useEffect(() => {
     if (!splash) return undefined
-    const t = setTimeout(() => setSplash(false), 1900)
+    const t = setTimeout(() => setSplash(false), 1250)
     return () => clearTimeout(t)
   }, [splash])
 
@@ -326,7 +330,11 @@ function Workspace() {
         <main id="main-content" className="shell__content" tabIndex={-1}>
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
-              key={path + (query.status ?? '')}
+              key={
+                root === 'projects' && second && !(third === 'tasks' && fourth)
+                  ? `/projects/${second}`
+                  : path + (query.status ?? '')
+              }
               className="page-transition"
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}

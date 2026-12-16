@@ -9,7 +9,7 @@ import {
 } from 'lucide-react'
 import { GithubIcon } from '../components/GithubIcon.jsx'
 import { TaskDialog, TaskStatusSelect } from '../components/TaskParts'
-import { Avatar, Badge, Button, DatePicker, EmptyState, Select } from '../components/ui'
+import { Avatar, Badge, Button, ConfirmModal, DatePicker, EmptyState, Select } from '../components/ui'
 import { priorities } from '../data/mock'
 import { assignee, dueState, formatDue, isOverdue, PRIORITY_TONE } from '../lib/derive'
 import { useRouter } from '../lib/router'
@@ -39,6 +39,7 @@ export function TaskDetail({ taskId, projectId }) {
   const { tasks, projects, profile, updateTask, deleteTask } = useApp()
   const { navigate } = useRouter()
   const [editOpen, setEditOpen] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
 
   const task = tasks.find((item) => item.id === taskId)
   const resolvedProjectId = projectId || task?.projectId
@@ -80,7 +81,12 @@ export function TaskDetail({ taskId, projectId }) {
   }
 
   const handleDelete = () => {
+    setConfirmDelete(true)
+  }
+
+  const confirmDeleteTask = () => {
     deleteTask(task.id)
+    setConfirmDelete(false)
     navigate(backPath)
   }
 
@@ -243,6 +249,16 @@ export function TaskDetail({ taskId, projectId }) {
         onClose={() => setEditOpen(false)}
         task={task}
         defaultProjectId={task.projectId}
+      />
+
+      <ConfirmModal
+        open={confirmDelete}
+        onClose={() => setConfirmDelete(false)}
+        onConfirm={confirmDeleteTask}
+        title="Delete task?"
+        description={`"${task.title}" will be removed. You can press Ctrl+Z right after to undo.`}
+        confirmLabel="Delete task"
+        confirmIcon={Trash2}
       />
     </div>
   )

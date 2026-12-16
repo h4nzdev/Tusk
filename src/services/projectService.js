@@ -39,4 +39,11 @@ export const projectService = {
       method: 'DELETE',
     })
   },
+
+  reorderMilestones(projectId, milestoneIds) {
+    return apiRequest(`/projects/${projectId}/milestones/reorder`, {
+      method: 'PATCH',
+      body: { milestoneIds },
+    })
+  },
 }
