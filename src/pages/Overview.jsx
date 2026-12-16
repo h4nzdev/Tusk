@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import {
   ArrowRight,
@@ -76,19 +76,22 @@ function toLocalIso(date) {
   return `${y}-${m}-${d}`
 }
 
-function loadWeekStreak() {
+function streakKey(userKey) {
+  return `${STREAK_KEY}:${userKey}`
+}
+
+function readWeekStreak(userKey) {
   const now = new Date()
   const todayIso = toLocalIso(now)
   let saved = []
-  try {
-    const raw = JSON.parse(localStorage.getItem(STREAK_KEY) || '[]')
-    if (Array.isArray(raw)) saved = raw
-  } catch { /* ignore */ }
+  if (userKey) {
+    try {
+      const raw = JSON.parse(localStorage.getItem(streakKey(userKey)) || '[]')
+      if (Array.isArray(raw)) saved = raw
+    } catch { /* ignore */ }
+  }
   const set = new Set(saved)
   set.add(todayIso)
-  try {
-    localStorage.setItem(STREAK_KEY, JSON.stringify([...set].slice(-60)))
-  } catch { /* ignore */ }
 
   const dow = (now.getDay() + 6) % 7 // Mon = 0 .. Sun = 6
   const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - dow)
@@ -104,16 +107,24 @@ function loadWeekStreak() {
     if (set.has(toLocalIso(d))) count += 1
     else break
   }
-  return { days, count }
+  return { days, count, list: [...set].slice(-60) }
 }
 
 export function Overview() {
-  const { projects, tasks, updates, profile, updateTask } = useApp()
+  const { projects, tasks, updates, profile, session, updateTask } = useApp()
   const { navigate } = useRouter()
   const [taskOpen, setTaskOpen] = useState(false)
   const [editingTask, setEditingTask] = useState(null)
-  const [streak] = useState(loadWeekStreak)
+  const streakUser = String(session?.id || session?.email || profile?.email || '').trim().toLowerCase()
+  const streak = useMemo(() => readWeekStreak(streakUser), [streakUser])
   const rootRef = useRef(null)
+
+  useEffect(() => {
+    if (!streakUser) return
+    try {
+      localStorage.setItem(streakKey(streakUser), JSON.stringify(streak.list))
+    } catch { /* ignore */ }
+  }, [streakUser, streak.list])
 
   const currentTask = pickCurrentTask(tasks)
   const currentProject = currentTask ? projects.find((p) => p.id === currentTask.projectId) ?? null : null

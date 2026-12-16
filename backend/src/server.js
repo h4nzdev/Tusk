@@ -9,6 +9,8 @@ import updateRoutes from './routes/updateRoutes.js';
 import messageRoutes from './routes/messageRoutes.js';
 import clientRoutes from './routes/clientRoutes.js';
 import bugRoutes from './routes/bugRoutes.js';
+import githubRoutes from './routes/githubRoutes.js';
+import assistantRoutes from './routes/assistantRoutes.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
 
 const app = express();
@@ -34,6 +36,8 @@ app.use('/api/updates', updateRoutes);
 app.use('/api/messages', messageRoutes);
 app.use('/api/client', clientRoutes);
 app.use('/api/bugs', bugRoutes);
+app.use('/api/github', githubRoutes);
+app.use('/api/assistant', assistantRoutes);
 
 app.use(notFound);
 app.use(errorHandler);

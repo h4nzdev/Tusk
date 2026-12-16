@@ -38,9 +38,9 @@ export function Settings() {
   const [bugSubject, setBugSubject] = useState('')
   const [bugDetails, setBugDetails] = useState('')
 
-  const sendBugReport = (event) => {
+  const sendBugReport = async (event) => {
     event.preventDefault()
-    const result = submitBugReport({ subject: bugSubject, details: bugDetails })
+    const result = await submitBugReport({ subject: bugSubject, details: bugDetails })
     if (result?.error) {
       toast(result.error, 'error')
       return

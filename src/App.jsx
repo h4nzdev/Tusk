@@ -100,7 +100,7 @@ function Paywall({ title, message }) {
 
 function Workspace() {
   const { path, segments, query, navigate } = useRouter()
-  const { preferences, setPreferences, toasts, dismissToast, isAuthenticated, profile, hasPaidPlan } = useApp()
+  const { preferences, setPreferences, toasts, dismissToast, isAuthenticated, authLoading, profile, hasPaidPlan } = useApp()
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [splash, setSplash] = useState(false)
@@ -188,6 +188,15 @@ function Workspace() {
     return (
       <>
         <Landing />
+        <ToastStack toasts={toasts} onDismiss={dismissToast} />
+      </>
+    )
+  }
+
+  if (authLoading && !isClientView) {
+    return (
+      <>
+        <SplashScreen onDone={() => {}} />
         <ToastStack toasts={toasts} onDismiss={dismissToast} />
       </>
     )

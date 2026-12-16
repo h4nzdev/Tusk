@@ -775,6 +775,12 @@
   font-size: 13.8px; line-height: 1.55; color: var(--text);
 }
 .msg__bubble.is-user { background: var(--blue); border-color: transparent; color: #fff; border-radius: 16px 16px 5px 16px; }
+.msg__formatted { display: flex; flex-direction: column; gap: 8px; }
+.msg__formatted p { margin: 0; }
+.msg__formatted strong { font-weight: 600; color: var(--text-primary); }
+.msg__formatted code { font-family: var(--mono); font-size: 0.9em; padding: 1px 5px; border-radius: 5px; background: var(--surface-2); }
+.msg__list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.msg__heading { margin: 2px 0 0; }
 :root[data-theme="dark"] .msg__bubble.is-user { color: #05121f; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .msg__bubble.is-user { color: #05121f; } }
 .msg__bubble--typing { display: inline-flex; gap: 4px; align-items: center; padding: 12px 14px; }

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   AlertCircle,
@@ -14,12 +14,14 @@ import {
   Plug,
   RefreshCw,
   Search,
+  Unlink,
 } from 'lucide-react'
 import { GithubIcon } from '../components/GithubIcon.jsx'
 import { useApp } from '../state/store'
 import { useRouter } from '../lib/router'
 import { getMockGithubActivity } from '../data/mock'
-import { Badge, Button, DemoTag, EmptyState, Segmented } from '../components/ui'
+import { getAuthToken, githubService } from '../services'
+import { Badge, Button, EmptyState, Segmented } from '../components/ui'
 
 function timeLabel(date) {
   return date.toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit' })
@@ -32,7 +34,11 @@ function CommitList({ items }) {
         <li className="gh-row" key={`${item.repo}-${item.sha}-${item.message}`}>
           <span className="gh-row__icon"><GitCommitHorizontal size={15} aria-hidden="true" /></span>
           <span className="gh-row__body">
-            <span className="gh-row__title">{item.message}</span>
+            {item.url ? (
+              <a className="gh-row__title" href={item.url} target="_blank" rel="noreferrer">{item.message}</a>
+            ) : (
+              <span className="gh-row__title">{item.message}</span>
+            )}
             <span className="gh-row__meta">
               <span className="mono">{item.sha}</span> · {item.author} · {item.repo}
             </span>
@@ -54,16 +60,23 @@ function PullList({ items }) {
             <GitPullRequest size={15} aria-hidden="true" />
           </span>
           <span className="gh-row__body">
-            <span className="gh-row__title">
-              {item.title} <span className="gh-row__number">#{item.number}</span>
-            </span>
+            {item.url ? (
+              <a className="gh-row__title" href={item.url} target="_blank" rel="noreferrer">
+                {item.title} <span className="gh-row__number">#{item.number}</span>
+              </a>
+            ) : (
+              <span className="gh-row__title">
+                {item.title} <span className="gh-row__number">#{item.number}</span>
+              </span>
+            )}
             <span className="gh-row__meta">
-              <span className="mono">{item.repo}</span> · {item.branch} · {item.author} · {item.stats}
+              <span className="mono">{item.repo}</span> · {item.branch} · {item.author}
+              {item.stats ? ` · ${item.stats}` : ''}
             </span>
           </span>
           <span className="gh-row__badges">
-            <Badge tone={item.state === 'Merged' ? 'purple' : 'green'}>{item.state}</Badge>
-            <Badge tone={item.checks === 'Passing' ? 'green' : 'red'}>
+            <Badge tone={item.state === 'Merged' ? 'purple' : item.state === 'Open' ? 'green' : 'gray'}>{item.state}</Badge>
+            <Badge tone={item.checks === 'Passing' ? 'green' : 'gray'}>
               {item.checks === 'Passing' ? <CheckCircle2 size={11} aria-hidden="true" /> : <AlertCircle size={11} aria-hidden="true" />}
               {item.checks}
             </Badge>
@@ -84,9 +97,15 @@ function IssueList({ items }) {
             <CircleDot size={15} aria-hidden="true" />
           </span>
           <span className="gh-row__body">
-            <span className="gh-row__title">
-              {item.title} <span className="gh-row__number">#{item.number}</span>
-            </span>
+            {item.url ? (
+              <a className="gh-row__title" href={item.url} target="_blank" rel="noreferrer">
+                {item.title} <span className="gh-row__number">#{item.number}</span>
+              </a>
+            ) : (
+              <span className="gh-row__title">
+                {item.title} <span className="gh-row__number">#{item.number}</span>
+              </span>
+            )}
             <span className="gh-row__meta">
               <span className="mono">{item.repo}</span> · opened by {item.author} · {item.updated}
             </span>
@@ -106,30 +125,134 @@ function IssueList({ items }) {
 }
 
 export function GithubActivity({ projectId = null, embedded = false }) {
-  const { projects, toast } = useApp()
-  const { navigate } = useRouter()
+  const { projects, updateProjectRepo, toast } = useApp()
+  const { path, navigate } = useRouter()
   const [tab, setTab] = useState('commits')
   const [repoFilter, setRepoFilter] = useState('all')
   const [search, setSearch] = useState('')
   const [lastChecked, setLastChecked] = useState(() => new Date())
+  const [loading, setLoading] = useState(false)
+  const [connecting, setConnecting] = useState(false)
+  const [liveState, setLiveState] = useState(null)
+  const [availableRepos, setAvailableRepos] = useState([])
+  const [repoInput, setRepoInput] = useState('')
+  const [linkingRepo, setLinkingRepo] = useState(false)
 
-  const repos = useMemo(
-    () => projects
-      .filter((p) => p.repo?.connected && p.repo?.name)
-      .map((p) => {
-        const activity = getMockGithubActivity(p.repo.name)
-        return {
-          projectId: p.id,
-          name: p.repo.name,
-          branch: p.repo.branch || 'main',
-          language: activity.language,
-          commits: activity.commits,
-          pulls: activity.pulls,
-          issues: activity.issues,
-        }
-      }),
+  const hasBackend = Boolean(getAuthToken())
+
+  const fetchActivity = useCallback(
+    async ({ silent = true } = {}) => {
+      if (!hasBackend) return
+      setLoading(true)
+      try {
+        const res = await githubService.getActivity(projectId)
+        setLiveState(res)
+        setLastChecked(new Date())
+        if (!silent) toast('GitHub synced', 'success', 'Fetched latest commits, PRs, and issues.')
+      } catch (err) {
+        if (!silent) toast('GitHub sync failed', 'error', err.message)
+      } finally {
+        setLoading(false)
+      }
+    },
+    [hasBackend, projectId, toast],
+  )
+
+  useEffect(() => {
+    fetchActivity({ silent: true })
+  }, [fetchActivity, projects.length])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const params = new URLSearchParams(window.location.search)
+    const status = params.get('github')
+    if (!status) return
+    if (status === 'connected') {
+      toast('GitHub connected', 'success', 'Your repositories and private feeds are now available.')
+      fetchActivity({ silent: true })
+    } else if (status === 'error') {
+      const reason = params.get('reason') || 'unknown'
+      toast('GitHub connection failed', 'error', reason.replace(/_/g, ' '))
+    }
+    params.delete('github')
+    params.delete('reason')
+    const clean = params.toString()
+    window.history.replaceState({}, '', `${window.location.pathname}${clean ? `?${clean}` : ''}`)
+  }, [fetchActivity, toast])
+
+  useEffect(() => {
+    if (!hasBackend || !liveState?.githubConnected) {
+      setAvailableRepos([])
+      return
+    }
+    githubService
+      .listRepos()
+      .then((res) => setAvailableRepos(Array.isArray(res?.repos) ? res.repos : []))
+      .catch(() => {})
+  }, [hasBackend, liveState?.githubConnected])
+
+  const handleConnectGithub = async () => {
+    if (!hasBackend) {
+      toast('Sign in with email first', 'error', 'GitHub OAuth requires a backend account session.')
+      return
+    }
+    setConnecting(true)
+    try {
+      const res = await githubService.getConnectUrl(path || '/github')
+      if (res?.url) window.location.assign(res.url)
+    } catch (err) {
+      toast('Could not start GitHub login', 'error', err.message)
+      setConnecting(false)
+    }
+  }
+
+  const handleDisconnectGithub = async () => {
+    try {
+      await githubService.disconnect()
+      setAvailableRepos([])
+      toast('GitHub disconnected', 'neutral')
+      await fetchActivity({ silent: true })
+    } catch (err) {
+      toast('Could not disconnect GitHub', 'error', err.message)
+    }
+  }
+
+  const handleLinkRepo = async (event) => {
+    event.preventDefault()
+    if (!project || !repoInput.trim()) return
+    setLinkingRepo(true)
+    const ok = await updateProjectRepo(project.id, repoInput.trim())
+    setLinkingRepo(false)
+    if (ok) {
+      setRepoInput('')
+      await fetchActivity({ silent: true })
+    }
+  }
+
+  const mockRepos = useMemo(
+    () =>
+      projects
+        .filter((p) => p.repo?.connected && p.repo?.name)
+        .map((p) => {
+          const activity = getMockGithubActivity(p.repo.name)
+          return {
+            projectId: p.id,
+            name: p.repo.name,
+            branch: p.repo.branch || 'main',
+            language: activity.language,
+            commits: activity.commits,
+            pulls: activity.pulls,
+            issues: activity.issues,
+            error: null,
+          }
+        }),
     [projects],
   )
+
+  const isLive = hasBackend && liveState !== null
+  const repos = isLive ? (liveState.repos || []) : mockRepos
+  const githubConnected = Boolean(liveState?.githubConnected)
+  const githubUsername = liveState?.githubUsername || ''
 
   const relevant = useMemo(() => {
     const list = projectId ? repos.filter((repo) => repo.projectId === projectId) : repos
@@ -160,11 +283,26 @@ export function GithubActivity({ projectId = null, embedded = false }) {
   const latest = commits.slice(0, 5)
   const openPulls = pulls.filter((p) => p.state === 'Open').length
   const openIssues = issues.filter((i) => i.state === 'Open').length
+  const repoErrors = relevant.filter((r) => r.error)
 
   const handleRefresh = () => {
+    if (hasBackend) {
+      fetchActivity({ silent: false })
+      return
+    }
     setLastChecked(new Date())
-    toast('Checked for latest changes', 'success', 'This is demo data. Live GitHub sync needs a backend.')
+    toast('Checked for latest changes', 'success', 'Demo data refreshed.')
   }
+
+  const githubActionButton = githubConnected ? (
+    <Button variant="secondary" icon={Unlink} onClick={handleDisconnectGithub}>
+      Disconnect @{githubUsername}
+    </Button>
+  ) : (
+    <Button variant="primary" icon={Plug} onClick={handleConnectGithub} disabled={connecting}>
+      {connecting ? 'Redirecting…' : 'Connect GitHub'}
+    </Button>
+  )
 
   if (repos.length === 0 && !project) {
     return (
@@ -173,10 +311,24 @@ export function GithubActivity({ projectId = null, embedded = false }) {
           <div className="page-head__text">
             <p className="eyebrow">Development</p>
             <h1 className="page-title">GitHub Activity</h1>
-            <p className="page-head__desc">No repositories yet. Add a repository name when you create a project.</p>
+            <p className="page-head__desc">Connect your GitHub account or add a repository (owner/repo) to a project.</p>
           </div>
+          <div className="page-head__actions">{githubActionButton}</div>
         </header>
-        <EmptyState icon={GithubIcon} title="No repositories recorded" description="Create a project and add a repository (owner/repo). Tusk will show mock activity for it now, and real activity when GitHub sync is added later." action={<Button variant="primary" onClick={() => navigate(projects.length ? `/projects/${projects[0].id}` : '/projects')}>Open projects</Button>} />
+        <EmptyState
+          icon={GithubIcon}
+          title="No repositories linked yet"
+          description={
+            githubConnected
+              ? `Connected as @${githubUsername}. Open a project to link one of your GitHub repositories.`
+              : 'Connect your GitHub account or add a repository (owner/repo) when creating a project.'
+          }
+          action={
+            <Button variant="primary" onClick={() => navigate(projects.length ? `/projects/${projects[0].id}/github` : '/projects')}>
+              Open projects
+            </Button>
+          }
+        />
       </div>
     )
   }
@@ -190,19 +342,46 @@ export function GithubActivity({ projectId = null, embedded = false }) {
               <p className="eyebrow">Development</p>
               <h1 className="page-title">GitHub Activity</h1>
             </div>
+            <div className="page-head__actions">{githubActionButton}</div>
           </header>
         ) : null}
         <section className="card">
           <EmptyState
             icon={GithubIcon}
-            title="No repository connected"
-            description={`${project.name} has no repository linked yet. Add a repository name in the project to see mock activity here.`}
-            action={<Button variant="secondary" icon={Plug} disabled title="Coming soon — requires the GitHub app backend">Connect repository · Coming soon</Button>}
+            title="No repository linked"
+            description={`Link a GitHub repository to ${project.name} to stream live commits, pull requests, and issues.`}
           />
-          <div className="demo-banner">
-            <Info size={14} aria-hidden="true" />
-            Live GitHub connection needs a backend. This page can show mock activity when a repository name is added.
-          </div>
+          <form onSubmit={handleLinkRepo} style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 12 }}>
+            {githubConnected && availableRepos.length > 0 ? (
+              <select
+                className="gh-select"
+                value={repoInput}
+                onChange={(e) => setRepoInput(e.target.value)}
+                aria-label="Choose a GitHub repository"
+                style={{ flex: 1, minWidth: 220 }}
+              >
+                <option value="">Choose a repository from @{githubUsername}…</option>
+                {availableRepos.map((r) => (
+                  <option key={r.fullName} value={r.fullName}>
+                    {r.fullName}{r.private ? ' (private)' : ''}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                className="input"
+                value={repoInput}
+                onChange={(e) => setRepoInput(e.target.value)}
+                placeholder="owner/repo or https://github.com/owner/repo"
+                aria-label="GitHub repository"
+                style={{ flex: 1, minWidth: 220 }}
+              />
+            )}
+            <Button variant="primary" type="submit" icon={Plug} disabled={linkingRepo || !repoInput.trim()}>
+              {linkingRepo ? 'Linking…' : 'Link repository'}
+            </Button>
+            {!githubConnected ? githubActionButton : null}
+          </form>
         </section>
       </div>
     )
@@ -218,22 +397,31 @@ export function GithubActivity({ projectId = null, embedded = false }) {
             <p className="page-head__desc">See the latest changes, pull requests, and issues for your project repositories.</p>
           </div>
           <div className="page-head__actions">
-            <Button variant="secondary" icon={RefreshCw} onClick={handleRefresh}>Check for changes</Button>
+            {githubActionButton}
+            <Button variant="secondary" icon={RefreshCw} onClick={handleRefresh} disabled={loading}>
+              {loading ? 'Syncing…' : 'Refresh'}
+            </Button>
           </div>
         </header>
       ) : null}
 
-      <div className="demo-banner demo-banner--top">
-        <Info size={14} aria-hidden="true" />
-        <span><strong>Demo data.</strong> No GitHub account is connected. This shows sample activity so you can see how the page works.</span>
-        <DemoTag>Mock activity</DemoTag>
-      </div>
+      {repoErrors.length > 0 ? (
+        <div className="demo-banner demo-banner--top">
+          <AlertCircle size={14} aria-hidden="true" />
+          <span>{repoErrors[0].name}: {repoErrors[0].error}</span>
+        </div>
+      ) : !isLive ? (
+        <div className="demo-banner demo-banner--top">
+          <Info size={14} aria-hidden="true" />
+          <span>Sign in with a backend account to stream live GitHub data.</span>
+        </div>
+      ) : null}
 
       <div className="stat-grid">
         <div className="stat stat--blue"><div className="stat__top"><span className="stat__icon"><GitCommitHorizontal size={16} aria-hidden="true" /></span></div><p className="stat__value">{commits.length}</p><p className="stat__label">Commits</p><p className="stat__note">Latest changes</p></div>
         <div className="stat stat--purple"><div className="stat__top"><span className="stat__icon"><GitPullRequest size={16} aria-hidden="true" /></span></div><p className="stat__value">{pulls.length}</p><p className="stat__label">Pull requests</p><p className="stat__note">{openPulls} open</p></div>
         <div className="stat stat--orange"><div className="stat__top"><span className="stat__icon"><CircleDot size={16} aria-hidden="true" /></span></div><p className="stat__value">{issues.length}</p><p className="stat__label">Issues</p><p className="stat__note">{openIssues} open</p></div>
-        <div className="stat stat--green"><div className="stat__top"><span className="stat__icon"><Clock3 size={16} aria-hidden="true" /></span></div><p className="stat__value">{timeLabel(lastChecked)}</p><p className="stat__label">Last checked</p><p className="stat__note">Demo refresh</p></div>
+        <div className="stat stat--green"><div className="stat__top"><span className="stat__icon"><Clock3 size={16} aria-hidden="true" /></span></div><p className="stat__value">{timeLabel(lastChecked)}</p><p className="stat__label">Last synced</p><p className="stat__note">{isLive ? 'Live GitHub' : 'Demo'}</p></div>
       </div>
 
       <section className="card card--flush gh-main">
@@ -249,7 +437,9 @@ export function GithubActivity({ projectId = null, embedded = false }) {
                     {owner?.name} · <GitBranch size={11} aria-hidden="true" /> {repo.branch} · {repo.language}
                   </span>
                 </span>
-                <Badge tone="gray">Demo</Badge>
+                <Badge tone={repo.error ? 'red' : isLive ? 'green' : 'gray'}>
+                  {repo.error ? 'Error' : isLive ? (repo.private ? 'Private · Live' : 'Live') : 'Demo'}
+                </Badge>
                 {!projectId ? (
                   <button type="button" className="link-btn" onClick={() => navigate(`/projects/${repo.projectId}/github`)}>Project</button>
                 ) : null}
@@ -297,7 +487,7 @@ export function GithubActivity({ projectId = null, embedded = false }) {
           <AnimatePresence mode="wait">
             <motion.div key={`${tab}-${repoFilter}-${term}`} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.18 }}>
               {current.length === 0 ? (
-                <EmptyState icon={Search} title={term ? 'Nothing matches that search' : tab === 'commits' ? 'No commits yet' : tab === 'pulls' ? 'No pull requests yet' : 'No issues yet'} description={term ? 'Try a different word.' : 'No activity to show for this repository.'} compact />
+                <EmptyState icon={Search} title={loading ? 'Loading GitHub activity…' : term ? 'Nothing matches that search' : tab === 'commits' ? 'No commits yet' : tab === 'pulls' ? 'No pull requests yet' : 'No issues yet'} description={term ? 'Try a different word.' : 'No activity to show for this repository.'} compact />
               ) : tab === 'commits' ? (
                 <CommitList items={commits} />
               ) : tab === 'pulls' ? (
@@ -307,7 +497,13 @@ export function GithubActivity({ projectId = null, embedded = false }) {
               )}
             </motion.div>
           </AnimatePresence>
-          <p className="card__footnote">Times and status are sample data. Real GitHub sync needs a backend.</p>
+          <p className="card__footnote">
+            {isLive
+              ? githubConnected
+                ? `Synced from GitHub as @${githubUsername}.`
+                : 'Showing live public GitHub data. Connect your GitHub account for private repos and higher rate limits.'
+              : 'Showing sample data.'}
+          </p>
         </section>
 
         <aside className="gh-side">
@@ -327,24 +523,31 @@ export function GithubActivity({ projectId = null, embedded = false }) {
                 </li>
               ))}
             </ul>
-            {embedded ? <Button variant="ghost" size="sm" icon={RefreshCw} onClick={handleRefresh}>Check for changes</Button> : null}
+            {embedded ? <Button variant="ghost" size="sm" icon={RefreshCw} onClick={handleRefresh} disabled={loading}>{loading ? 'Syncing…' : 'Refresh'}</Button> : null}
           </section>
 
           <section className="card">
             <h3 className="card__title">Connection</h3>
             <div className="gh-connection">
               <span className="gh-connection__state">
-                <Lock size={14} aria-hidden="true" />
-                Demo mode
+                {githubConnected ? <CheckCircle2 size={14} aria-hidden="true" /> : <Lock size={14} aria-hidden="true" />}
+                {githubConnected ? `Connected as @${githubUsername}` : isLive ? 'Public API mode' : 'Not connected'}
               </span>
-              <p className="card__desc">Tusk can show real GitHub activity after a backend and GitHub App connection are added.</p>
+              <p className="card__desc">
+                {githubConnected
+                  ? 'Private repositories and higher GitHub API limits are active for your account.'
+                  : 'Connect your GitHub account to access private repos and browse your repositories.'}
+              </p>
             </div>
             <ul className="gh-requirements">
-              <li><CheckCircle2 size={13} aria-hidden="true" /> Repository name saved per project</li>
-              <li><CheckCircle2 size={13} aria-hidden="true" /> Latest changes shown (demo)</li>
-              <li><CheckCircle2 size={13} aria-hidden="true" /> Pull requests and issues shown (demo)</li>
-              <li className="is-pending"><Lock size={13} aria-hidden="true" /> Live GitHub sync (needs backend)</li>
+              <li><CheckCircle2 size={13} aria-hidden="true" /> Repository saved per project</li>
+              <li><CheckCircle2 size={13} aria-hidden="true" /> Live commits, PRs &amp; issues</li>
+              <li className={githubConnected ? '' : 'is-pending'}>
+                {githubConnected ? <CheckCircle2 size={13} aria-hidden="true" /> : <Lock size={13} aria-hidden="true" />}
+                {githubConnected ? 'Private repo OAuth active' : 'GitHub OAuth (optional for public repos)'}
+              </li>
             </ul>
+            {embedded ? <div style={{ marginTop: 10 }}>{githubActionButton}</div> : null}
           </section>
 
           <section className="card">

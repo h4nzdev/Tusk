@@ -1,3 +1,4 @@
+import dns from 'node:dns';
 import mongoose from 'mongoose';
 
 export async function connectDb() {
@@ -7,6 +8,19 @@ export async function connectDb() {
   }
 
   mongoose.set('strictQuery', true);
-  await mongoose.connect(uri);
+  try {
+    await mongoose.connect(uri);
+  } catch (error) {
+    // Some local Windows/ISP DNS servers refuse SRV lookups needed by mongodb+srv://
+    if (
+      uri.startsWith('mongodb+srv://') &&
+      /querySrv\s+(ECONNREFUSED|ETIMEOUT|ESERVFAIL|ENOTFOUND)/i.test(error.message)
+    ) {
+      dns.setServers(['1.1.1.1', '8.8.8.8']);
+      await mongoose.connect(uri);
+    } else {
+      throw error;
+    }
+  }
   console.log('MongoDB connected');
 }

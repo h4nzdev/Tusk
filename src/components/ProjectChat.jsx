@@ -4,12 +4,12 @@ import { useApp } from '../state/store'
 import { formatDateTime } from '../lib/derive'
 import { Badge } from './ui'
 
-export function ProjectChat({ project, role = 'developer' }) {
+export function ProjectChat({ project, role = 'developer', messagesOverride, onSend }) {
   const { messages, sendProjectMessage, profile } = useApp()
   const [draft, setDraft] = useState('')
   const scrollRef = useRef(null)
   const isClient = role === 'client'
-  const thread = messages.filter((item) => item.projectId === project.id)
+  const thread = messagesOverride ?? messages.filter((item) => item.projectId === project.id)
 
   useEffect(() => {
     const el = scrollRef.current
@@ -19,12 +19,14 @@ export function ProjectChat({ project, role = 'developer' }) {
   const send = () => {
     const text = draft.trim()
     if (!text) return
-    sendProjectMessage({
+    const payload = {
       projectId: project.id,
       senderRole: role,
       senderName: isClient ? project.client : (profile?.name || 'Developer'),
       text,
-    })
+    }
+    if (onSend) onSend(payload)
+    else sendProjectMessage(payload)
     setDraft('')
   }
 

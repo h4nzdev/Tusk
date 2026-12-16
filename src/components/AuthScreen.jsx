@@ -1,9 +1,7 @@
 import { useState } from 'react'
 import { motion } from 'framer-motion'
-import { LogIn, UserPlus } from 'lucide-react'
 import { useApp } from '../state/store'
 import { Brand } from './Sidebar'
-import { Button, Field, Segmented } from './ui'
 
 function GoogleLogo() {
   return (
@@ -29,26 +27,19 @@ function GoogleLogo() {
 }
 
 export function AuthScreen() {
-  const { register, login, socialLogin, toast } = useApp()
-  const [mode, setMode] = useState('register')
-  const [name, setName] = useState('')
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
+  const { socialLogin, toast } = useApp()
   const [error, setError] = useState('')
+  const [googleBusy, setGoogleBusy] = useState(false)
 
-  const submit = (event) => {
-    event.preventDefault()
-    const result =
-      mode === 'register'
-        ? register({ name, email, password })
-        : login({ email, password })
-    if (result?.error) setError(result.error)
-  }
-
-  const handleSocial = (provider) => {
+  const handleSocial = async (provider) => {
+    if (googleBusy) return
     setError('')
-    const result = socialLogin(provider)
-    if (result?.error) setError(result.error)
+    setGoogleBusy(true)
+    const result = await socialLogin(provider)
+    if (result?.error) {
+      setError(result.error)
+      setGoogleBusy(false)
+    }
   }
 
   const mockLink = (label) => {
@@ -68,7 +59,7 @@ export function AuthScreen() {
         </div>
         <h1 className="auth-wrap__title">Sign in to start</h1>
         <p className="auth-wrap__desc">
-          Your projects, tasks and updates are saved to your Tusk account, so they follow you to any device.
+          Sign in with your Google account. Your projects, tasks and updates are saved to your Tusk workspace.
         </p>
 
         <div className="auth-oauth">
@@ -76,104 +67,22 @@ export function AuthScreen() {
             type="button"
             className="auth-social auth-social--google"
             onClick={() => handleSocial('google')}
+            disabled={googleBusy}
             whileTap={{ scale: 0.98 }}
           >
-            <span className="auth-social__avatar" aria-hidden="true">
-              HG
-            </span>
+            <GoogleLogo />
             <span className="auth-social__text">
               <span className="auth-social__main">
-                Continue as <b>Hanz Christian Angelo G</b>
+                <b>{googleBusy ? 'Redirecting to Google…' : 'Continue with Google'}</b>
               </span>
-              <span className="auth-social__sub">hanzhmagbal@gmail.com</span>
+              <span className="auth-social__sub">Use your Gmail account to sign in or get started</span>
             </span>
-            <GoogleLogo />
           </motion.button>
-          <p className="auth-oauth__note">Mock buttons for this demo. No real sign-in happens.</p>
-        </div>
-
-        <div className="auth-divider" aria-hidden="true">
-          <span>or continue with email</span>
-        </div>
-
-        <div className="auth-email">
-          <Segmented
-            label="Account mode"
-            value={mode}
-            onChange={(value) => {
-              setMode(value)
-              setError('')
-            }}
-            options={[
-              { value: 'register', label: 'Register' },
-              { value: 'login', label: 'Login' },
-            ]}
-          />
-
-          <form className="form auth-form" onSubmit={submit} noValidate>
-            {mode === 'register' ? (
-              <Field label="Full name" htmlFor="auth-name" required>
-                <input
-                  id="auth-name"
-                  className="input"
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  placeholder="e.g. Alex Morgan"
-                  autoComplete="name"
-                  autoFocus
-                />
-              </Field>
-            ) : null}
-            <Field label="Email" htmlFor="auth-email" required>
-              <input
-                id="auth-email"
-                className="input"
-                type="email"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                placeholder="you@studio.com"
-                autoComplete="email"
-                autoFocus={mode === 'login'}
-              />
-            </Field>
-            <Field label="Password" htmlFor="auth-password" required hint="Demo only: stored locally in this browser. Use at least 6 characters.">
-              <input
-                id="auth-password"
-                className="input"
-                type="password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                placeholder="••••••••"
-                autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
-              />
-            </Field>
-            {error ? (
-              <p className="form__error" role="alert">
-                {error}
-              </p>
-            ) : null}
-            <Button variant="primary" type="submit" icon={mode === 'register' ? UserPlus : LogIn} className="auth-form__submit">
-              {mode === 'register' ? 'Create account' : 'Login'}
-            </Button>
-          </form>
-
-          <p className="auth-switch">
-            {mode === 'register' ? (
-              <>
-                Already have an account?{' '}
-                <button type="button" className="link-btn" onClick={() => { setMode('login'); setError('') }}>
-                  Login
-                </button>
-              </>
-            ) : (
-              <>
-                New to Tusk?{' '}
-                <button type="button" className="link-btn" onClick={() => { setMode('register'); setError('') }}>
-                  Register
-                </button>
-              </>
-            )}
-          </p>
+          {error ? (
+            <p className="form__error" role="alert" style={{ marginTop: 10 }}>
+              {error}
+            </p>
+          ) : null}
         </div>
 
         <p className="auth-terms">

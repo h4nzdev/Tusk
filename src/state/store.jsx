@@ -1,4 +1,15 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  authService,
+  bugService,
+  clearAuthToken,
+  getAuthToken,
+  messageService,
+  projectService,
+  setAuthToken,
+  taskService,
+  updateService,
+} from '../services'
 
 const AppContext = createContext(null)
 
@@ -50,6 +61,138 @@ function emptyWorkspace() {
 
 function normalizeEmail(email) {
   return String(email || '').trim().toLowerCase()
+}
+
+function toId(value) {
+  if (!value) return ''
+  return typeof value === 'string' ? value : String(value._id || value.id || value)
+}
+
+function formatDueDate(value) {
+  if (!value) return ''
+  const str = String(value)
+  return str.includes('T') ? str.slice(0, 10) : str
+}
+
+export function mapApiProject(doc, prev) {
+  const id = toId(doc._id || doc.id)
+  const milestones = Array.isArray(doc.milestones)
+    ? doc.milestones.map((m) => ({ id: toId(m._id || m.id), label: m.label, done: Boolean(m.done) }))
+    : prev?.milestones ?? []
+  const doneCount = milestones.filter((m) => m.done).length
+  const progress = milestones.length ? Math.round((doneCount / milestones.length) * 100) : (prev?.progress ?? 0)
+  return {
+    id,
+    name: doc.name ?? prev?.name ?? '',
+    client: doc.clientName ?? doc.client ?? prev?.client ?? '',
+    category: prev?.category || 'Web app',
+    logo: prev?.logo || '',
+    description: doc.description ?? prev?.description ?? '',
+    status: doc.status || prev?.status || 'Planning',
+    health: prev?.health || 'on-track',
+    accent: prev?.accent || 'indigo',
+    repo: doc.repoUrl
+      ? { name: doc.repoUrl, branch: 'main', connected: true, lastSynced: 'Synced' }
+      : (prev?.repo ?? { name: null, branch: null, connected: false, lastSynced: null }),
+    shared: Boolean(doc.shareEnabled),
+    sharedWith: prev?.sharedWith ?? null,
+    shareToken: doc.shareToken || '',
+    startDate: doc.createdAt ? formatDueDate(doc.createdAt) : (prev?.startDate || 'Today'),
+    dueDate: prev?.dueDate || 'Not set',
+    progress,
+    lastActivity: doc.updatedAt ? formatDueDate(doc.updatedAt) : 'Just now',
+    notes: prev?.notes || '',
+    milestones,
+  }
+}
+
+export function mapApiSharing(doc, prev) {
+  const id = toId(doc._id || doc.id)
+  const token = doc.shareToken || prev?.token || ''
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:5173'
+  return {
+    enabled: Boolean(doc.shareEnabled),
+    token,
+    link: token ? `${origin}/client/${token}` : `${origin}/client/${id}`,
+    passcode: prev?.passcode ?? false,
+    passcodeValue: prev?.passcodeValue ?? '',
+    expires: prev?.expires ?? '30 days',
+    clientAccount: prev?.clientAccount ?? false,
+    viewOnly: prev?.viewOnly ?? true,
+    revoked: !doc.shareEnabled && Boolean(prev?.revoked),
+  }
+}
+
+export function mapApiTask(doc, prev) {
+  return {
+    id: toId(doc._id || doc.id),
+    projectId: toId(doc.project || doc.projectId || prev?.projectId),
+    milestoneId: toId(doc.milestoneId),
+    title: doc.title ?? prev?.title ?? '',
+    description: doc.description ?? prev?.description ?? '',
+    status: doc.status || prev?.status || 'To do',
+    priority: doc.priority || prev?.priority || 'Medium',
+    assignee: prev?.assignee || 'me',
+    due: formatDueDate(doc.dueDate) || prev?.due || '',
+    github: prev?.github ?? null,
+    labels: prev?.labels ?? [],
+  }
+}
+
+export function mapApiUpdate(doc, prev, fallbackAuthor = 'You') {
+  const status = String(doc.status || prev?.status || 'draft').toLowerCase() === 'published' ? 'published' : 'draft'
+  return {
+    id: toId(doc._id || doc.id),
+    projectId: toId(doc.project || doc.projectId || prev?.projectId),
+    title: doc.title ?? prev?.title ?? '',
+    summary: doc.summary ?? prev?.summary ?? '',
+    completed: Array.isArray(doc.completed) ? doc.completed : (prev?.completed ?? []),
+    inProgress: Array.isArray(doc.inProgress) ? doc.inProgress : (prev?.inProgress ?? []),
+    blockers: Array.isArray(doc.blockers) ? doc.blockers : (prev?.blockers ?? []),
+    relatedTaskIds: prev?.relatedTaskIds ?? [],
+    githubRefs: prev?.githubRefs ?? [],
+    attachments: prev?.attachments ?? [],
+    status,
+    author: prev?.author || fallbackAuthor,
+    createdAt: doc.createdAt || prev?.createdAt || new Date().toISOString(),
+    updatedAt: doc.updatedAt || prev?.updatedAt || new Date().toISOString(),
+    publishedAt: status === 'published' ? (prev?.publishedAt || doc.updatedAt || doc.createdAt || new Date().toISOString()) : null,
+  }
+}
+
+export function mapApiMessage(doc) {
+  return {
+    id: toId(doc._id || doc.id),
+    projectId: toId(doc.project || doc.projectId),
+    senderRole: doc.senderRole === 'client' ? 'client' : 'developer',
+    senderName: doc.senderName || (doc.senderRole === 'client' ? 'Client' : 'Developer'),
+    text: doc.text || '',
+    createdAt: doc.createdAt || new Date().toISOString(),
+  }
+}
+
+export function mapApiBug(doc) {
+  return {
+    id: toId(doc._id || doc.id),
+    name: doc.name || 'User',
+    email: doc.email || '',
+    subject: doc.subject || '',
+    details: doc.details || '',
+    status: doc.status || 'open',
+    priority: doc.priority || 'Medium',
+    adminNote: doc.adminNote || '',
+    createdAt: doc.createdAt || new Date().toISOString(),
+  }
+}
+
+function userToProfile(user) {
+  return {
+    name: user.name || '',
+    email: normalizeEmail(user.email),
+    role: user.role === 'admin' ? 'Admin' : user.role === 'client' ? 'Client' : 'Developer',
+    location: '',
+    timezone: 'Asia/Manila · GMT+8',
+  }
 }
 
 function seedPurchases() {
@@ -125,6 +268,12 @@ function readBugReports() {
 
 export function AppProvider({ children }) {
   const [session, setSession] = useState(() => readJSON(SESSION_KEY, null))
+  const [authLoading, setAuthLoading] = useState(() =>
+    Boolean(
+      getAuthToken() ||
+        (typeof window !== 'undefined' && (window.location.hash || '').includes('oauth_token=')),
+    ),
+  )
   const [projects, setProjects] = useState([])
   const [tasks, setTasks] = useState([])
   const [updates, setUpdates] = useState([])
@@ -155,10 +304,11 @@ export function AppProvider({ children }) {
   const hydratedFor = useRef(null)
 
   const hasPaidPlan = useMemo(() => {
+    if (session?.plan === 'paid') return true
     const email = normalizeEmail(session?.email)
     if (!email) return false
     return allPurchases.some((p) => normalizeEmail(p.email) === email && p.status === 'paid')
-  }, [allPurchases, session?.email])
+  }, [allPurchases, session?.email, session?.plan])
 
   useEffect(() => {
     const root = document.documentElement
@@ -308,15 +458,28 @@ export function AppProvider({ children }) {
   )
 
   const submitBugReport = useCallback(
-    ({ subject, details } = {}) => {
+    async ({ subject, details } = {}) => {
       const cleanSubject = String(subject || '').trim()
       const cleanDetails = String(details || '').trim()
       if (!cleanSubject) return { error: 'Write a short subject for the problem.' }
       if (cleanDetails.length < 10) return { error: 'Write a few more details about the problem.' }
+      const name = profile?.name || session?.name || 'User'
+      const email = normalizeEmail(session?.email || profile?.email)
+      if (getAuthToken()) {
+        try {
+          const res = await bugService.create({ subject: cleanSubject, details: cleanDetails, name, email })
+          const report = mapApiBug(res.report)
+          setAllBugReports((current) => [report, ...current])
+          toast('Bug report sent', 'success', 'Saved to Tusk backend.')
+          return { report }
+        } catch (err) {
+          return { error: err.message }
+        }
+      }
       const report = {
         id: `bug-${Date.now()}`,
-        name: profile?.name || session?.name || 'User',
-        email: normalizeEmail(session?.email || profile?.email),
+        name,
+        email,
         subject: cleanSubject,
         details: cleanDetails,
         status: 'open',
@@ -333,7 +496,20 @@ export function AppProvider({ children }) {
   )
 
   const setBugReportStatus = useCallback(
-    (id, status) => {
+    async (id, status) => {
+      if (getAuthToken()) {
+        try {
+          const res = await bugService.update(id, { status })
+          const updated = mapApiBug(res.report)
+          setAllBugReports((current) => current.map((b) => (b.id === id ? updated : b)))
+          logAdminAction('Changed bug status', `${id} → ${status}`)
+          toast('Bug report updated', 'success', status)
+          return
+        } catch (err) {
+          toast('Could not update bug report', 'error', err.message)
+          return
+        }
+      }
       const next = readBugReports().map((b) => (b.id === id ? { ...b, status } : b))
       writeJSON(BUGS_KEY, next)
       logAdminAction('Changed bug status', `${id} → ${status}`)
@@ -344,13 +520,25 @@ export function AppProvider({ children }) {
   )
 
   const updateBugReport = useCallback(
-    (id, patch) => {
+    async (id, patch) => {
+      if (getAuthToken()) {
+        try {
+          const res = await bugService.update(id, patch)
+          const updated = mapApiBug(res.report)
+          setAllBugReports((current) => current.map((b) => (b.id === id ? updated : b)))
+          logAdminAction('Updated bug report', id)
+          return
+        } catch (err) {
+          toast('Could not update bug report', 'error', err.message)
+          return
+        }
+      }
       const next = readBugReports().map((b) => (b.id === id ? { ...b, ...patch } : b))
       writeJSON(BUGS_KEY, next)
       logAdminAction('Updated bug report', id)
       refreshAdminData()
     },
-    [refreshAdminData, logAdminAction],
+    [refreshAdminData, logAdminAction, toast],
   )
 
   const deleteBugReport = useCallback(
@@ -378,26 +566,142 @@ export function AppProvider({ children }) {
     hydratedFor.current = normalizeEmail(email)
   }, [])
 
+  const loadBackendWorkspace = useCallback(async (user) => {
+    const email = normalizeEmail(user?.email)
+    const cached = readJSON(workspaceKey(email), {})
+    const cachedProjects = new Map((cached.projects || []).map((p) => [p.id, p]))
+    const cachedSharing = cached.sharing || {}
+    const cachedTasks = new Map((cached.tasks || []).map((t) => [t.id, t]))
+    const cachedUpdates = new Map((cached.updates || []).map((u) => [u.id, u]))
+
+    const [projRes, taskRes, updateRes] = await Promise.all([
+      projectService.list(),
+      taskService.list(),
+      updateService.list(),
+    ])
+
+    const rawProjects = Array.isArray(projRes?.projects) ? projRes.projects : []
+    const mappedProjects = rawProjects.map((doc) => mapApiProject(doc, cachedProjects.get(toId(doc._id))))
+    const mappedSharing = {}
+    for (const doc of rawProjects) {
+      const id = toId(doc._id)
+      mappedSharing[id] = mapApiSharing(doc, cachedSharing[id])
+    }
+    const mappedTasks = (Array.isArray(taskRes?.tasks) ? taskRes.tasks : []).map((doc) =>
+      mapApiTask(doc, cachedTasks.get(toId(doc._id))),
+    )
+    const mappedUpdates = (Array.isArray(updateRes?.updates) ? updateRes.updates : []).map((doc) =>
+      mapApiUpdate(doc, cachedUpdates.get(toId(doc._id)), user?.name || 'You'),
+    )
+
+    const msgLists = await Promise.all(
+      rawProjects.map((doc) =>
+        messageService
+          .list(toId(doc._id))
+          .then((r) => (Array.isArray(r?.messages) ? r.messages.map(mapApiMessage) : []))
+          .catch(() => []),
+      ),
+    )
+
+    setProjects(mappedProjects)
+    setSharing(mappedSharing)
+    setTasks(mappedTasks)
+    setUpdates(mappedUpdates)
+    setMessages(msgLists.flat())
+    setNotifications(Array.isArray(cached.notifications) ? cached.notifications : [])
+    setProfile(userToProfile(user))
+    hydratedFor.current = email
+
+    if (user?.role === 'admin') {
+      bugService
+        .list()
+        .then((r) => {
+          if (Array.isArray(r?.reports)) setAllBugReports(r.reports.map(mapApiBug))
+        })
+        .catch(() => {})
+    }
+  }, [])
+
   useEffect(() => {
-    if (!session?.email) {
-      hydratedFor.current = null
-      setProfile(null)
-      setProjects([])
-      setTasks([])
-      setUpdates([])
-      setSharing({})
-      setNotifications([])
-      setMessages([])
+    if (typeof window !== 'undefined') {
+      const hash = window.location.hash || ''
+      const match = hash.match(/oauth_token=([^&]+)/)
+      if (match?.[1]) {
+        setAuthToken(decodeURIComponent(match[1]))
+        window.history.replaceState({}, '', `${window.location.pathname}${window.location.search}`)
+      }
+      const params = new URLSearchParams(window.location.search)
+      const authErr = params.get('auth_error')
+      if (authErr) {
+        toast('Google sign-in failed', 'error', authErr.replace(/_/g, ' '))
+        params.delete('auth_error')
+        const clean = params.toString()
+        window.history.replaceState({}, '', `${window.location.pathname}${clean ? `?${clean}` : ''}`)
+      }
+    }
+
+    const token = getAuthToken()
+    if (!token) {
+      setAuthLoading(false)
+      if (!session?.email) {
+        hydratedFor.current = null
+        setProfile(null)
+        setProjects([])
+        setTasks([])
+        setUpdates([])
+        setSharing({})
+        setNotifications([])
+        setMessages([])
+        return
+      }
+      const accounts = readJSON(ACCOUNTS_KEY, [])
+      const account = accounts.find((item) => normalizeEmail(item.email) === normalizeEmail(session.email))
+      if (!account) {
+        writeJSON(SESSION_KEY, null)
+        setSession(null)
+        return
+      }
+      applyWorkspace(account.email, account)
       return
     }
-    const accounts = readJSON(ACCOUNTS_KEY, [])
-    const account = accounts.find((item) => normalizeEmail(item.email) === normalizeEmail(session.email))
-    if (!account) {
-      writeJSON(SESSION_KEY, null)
-      setSession(null)
-      return
+
+    let cancelled = false
+    ;(async () => {
+      try {
+        const res = await authService.me()
+        if (cancelled) return
+        const user = res.user
+        const nextSession = {
+          id: user.id,
+          email: normalizeEmail(user.email),
+          name: user.name,
+          role: user.role,
+          plan: user.plan,
+          signedInAt: session?.signedInAt || new Date().toISOString(),
+        }
+        writeJSON(SESSION_KEY, nextSession)
+        setSession(nextSession)
+        await loadBackendWorkspace(user)
+      } catch (err) {
+        if (cancelled) return
+        if (err.status === 401) {
+          clearAuthToken()
+          writeJSON(SESSION_KEY, null)
+          setSession(null)
+          setProfile(null)
+          hydratedFor.current = null
+        } else if (session?.email) {
+          setProfile((prev) => prev || userToProfile(session))
+          toast('Backend offline', 'error', err.message)
+        }
+      } finally {
+        if (!cancelled) setAuthLoading(false)
+      }
+    })()
+
+    return () => {
+      cancelled = true
     }
-    applyWorkspace(account.email, account)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session?.email])
 
@@ -440,105 +744,84 @@ export function AppProvider({ children }) {
   }, [])
 
   const register = useCallback(
-    ({ name, email, password, agreed }) => {
-      if (!agreed) return { error: 'Please read and agree to the Terms and Privacy Policy first.' }
-      const cleanName = name.trim()
+    async ({ name, email, password, agreed = true }) => {
+      if (agreed === false) return { error: 'Please read and agree to the Terms and Privacy Policy first.' }
+      const cleanName = String(name || '').trim()
       const cleanEmail = normalizeEmail(email)
       if (!cleanName) return { error: 'Enter your name.' }
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) return { error: 'Enter a valid email address.' }
       if (!password || password.length < 6) return { error: 'Use at least 6 characters for the password.' }
-      const accounts = readJSON(ACCOUNTS_KEY, [])
-      if (accounts.some((item) => normalizeEmail(item.email) === cleanEmail)) {
-        return { error: 'An account with this email already exists. Try login instead.' }
+
+      try {
+        const res = await authService.register({ name: cleanName, email: cleanEmail, password })
+        setAuthToken(res.token)
+        const user = res.user
+        const nextSession = {
+          id: user.id,
+          email: normalizeEmail(user.email),
+          name: user.name,
+          role: user.role,
+          plan: user.plan,
+          signedInAt: new Date().toISOString(),
+        }
+        writeJSON(SESSION_KEY, nextSession)
+        setSession(nextSession)
+        setProfile(userToProfile(user))
+        await loadBackendWorkspace(user)
+        toast('Account created', 'success', `Welcome, ${cleanName.split(' ')[0]}. Your workspace is ready.`)
+        return { account: user }
+      } catch (err) {
+        return { error: err.message }
       }
-      const account = {
-        email: cleanEmail,
-        password,
-        createdAt: new Date().toISOString(),
-        profile: {
-          name: cleanName,
-          email: cleanEmail,
-          role: 'Developer',
-          location: '',
-          timezone: 'Europe/Lisbon · GMT+0',
-        },
-        preferences: {
-          compactSidebar: false,
-          weekStartsMonday: true,
-          emailDigest: true,
-          taskAlerts: true,
-          clientUpdates: true,
-          weeklySummary: false,
-        },
-        theme: 'system',
-      }
-      writeJSON(ACCOUNTS_KEY, [...accounts, account])
-      const data = readJSON(workspaceKey(cleanEmail), null)
-      if (!data) writeJSON(workspaceKey(cleanEmail), emptyWorkspace())
-      persistSession(account)
-      refreshAdminData()
-      toast('Account created', 'success', `Welcome, ${cleanName.split(' ')[0]}. Your workspace is empty and ready.`)
-      return { account }
     },
-    [persistSession, toast],
+    [loadBackendWorkspace, toast],
   )
 
   const login = useCallback(
-    ({ email, password }) => {
+    async ({ email, password }) => {
       const cleanEmail = normalizeEmail(email)
-      const accounts = readJSON(ACCOUNTS_KEY, [])
-      const account = accounts.find((item) => normalizeEmail(item.email) === cleanEmail)
-      if (!account) return { error: 'No account found for this email. Register first.' }
-      if (account.password !== password) return { error: 'Incorrect password. Try again.' }
-      persistSession(account)
-      refreshAdminData()
-      toast('Welcome back', 'success', account.profile.name)
-      return { account }
+      if (!cleanEmail || !password) return { error: 'Email and password are required.' }
+      try {
+        const res = await authService.login({ email: cleanEmail, password })
+        setAuthToken(res.token)
+        const user = res.user
+        const nextSession = {
+          id: user.id,
+          email: normalizeEmail(user.email),
+          name: user.name,
+          role: user.role,
+          plan: user.plan,
+          signedInAt: new Date().toISOString(),
+        }
+        writeJSON(SESSION_KEY, nextSession)
+        setSession(nextSession)
+        setProfile(userToProfile(user))
+        await loadBackendWorkspace(user)
+        toast('Welcome back', 'success', user.name)
+        return { account: user }
+      } catch (err) {
+        return { error: err.message }
+      }
     },
-    [persistSession, toast],
+    [loadBackendWorkspace, toast],
   )
 
   const socialLogin = useCallback(
-    (provider) => {
+    async (provider) => {
       if (provider !== 'google') return { error: 'Use Google or email to sign in.' }
-      const identity = { name: 'Hanz Christian Angelo G', email: 'hanzhmagbal@gmail.com' }
-      const accounts = readJSON(ACCOUNTS_KEY, [])
-      let account = accounts.find((item) => normalizeEmail(item.email) === identity.email)
-      if (!account) {
-        account = {
-          email: identity.email,
-          password: '',
-          social: provider,
-          createdAt: new Date().toISOString(),
-          profile: {
-            name: identity.name,
-            email: identity.email,
-            role: 'Developer',
-            location: '',
-            timezone: 'Europe/Lisbon · GMT+0',
-          },
-          preferences: {
-            compactSidebar: false,
-            weekStartsMonday: true,
-            emailDigest: true,
-            taskAlerts: true,
-            clientUpdates: true,
-            weeklySummary: false,
-          },
-          theme: 'system',
-        }
-        writeJSON(ACCOUNTS_KEY, [...accounts, account])
+      try {
+        const res = await authService.getGoogleUrl()
+        if (res?.url) window.location.assign(res.url)
+        return {}
+      } catch (err) {
+        return { error: err.message }
       }
-      if (!readJSON(workspaceKey(identity.email), null)) writeJSON(workspaceKey(identity.email), emptyWorkspace())
-      persistSession(account)
-      refreshAdminData()
-      toast('Signed in with Google (mock)', 'success', account.profile.name)
-      return { account }
     },
-    [persistSession, toast],
+    [],
   )
 
   const logout = useCallback(() => {
+    clearAuthToken()
     writeJSON(SESSION_KEY, null)
     setSession(null)
     setProfile(null)
@@ -546,7 +829,31 @@ export function AppProvider({ children }) {
   }, [])
 
   const createTask = useCallback(
-    (values) => {
+    async (values) => {
+      if (getAuthToken()) {
+        try {
+          const res = await taskService.create({
+            projectId: values.projectId,
+            milestoneId: values.milestoneId || null,
+            title: values.title.trim(),
+            description: (values.description || '').trim(),
+            status: values.status || 'To do',
+            priority: values.priority || 'Medium',
+            dueDate: values.due || null,
+          })
+          const task = mapApiTask(res.task, {
+            assignee: values.assignee,
+            github: values.github?.ref ? values.github : null,
+            labels: values.labels ?? [],
+          })
+          setTasks((current) => [task, ...current])
+          toast('Task created', 'success', task.title)
+          return task
+        } catch (err) {
+          toast('Could not create task', 'error', err.message)
+          return null
+        }
+      }
       const task = {
         id: `t-${Date.now()}`,
         projectId: values.projectId,
@@ -568,11 +875,28 @@ export function AppProvider({ children }) {
   )
 
   const addTasksToMilestone = useCallback(
-    ({ projectId, milestoneId, titles }) => {
+    async ({ projectId, milestoneId, titles }) => {
       const clean = (Array.isArray(titles) ? titles : [])
         .map((t) => String(t || '').trim())
         .filter(Boolean)
       if (!projectId || !milestoneId || clean.length === 0) return []
+      if (getAuthToken()) {
+        try {
+          const res = await taskService.createMany({ projectId, milestoneId, titles: clean })
+          const newTasks = (res.tasks || []).map((doc) =>
+            mapApiTask(doc, { assignee: profile?.email ?? 'me' }),
+          )
+          setTasks((current) => [...newTasks, ...current])
+          toast(
+            newTasks.length === 1 ? 'Task added to milestone' : `${newTasks.length} tasks added to milestone`,
+            'success',
+          )
+          return newTasks
+        } catch (err) {
+          toast('Could not add tasks', 'error', err.message)
+          return []
+        }
+      }
       const now = Date.now()
       const newTasks = clean.map((title, index) => ({
         id: `t-${now}-${index}-${Math.random().toString(16).slice(2, 6)}`,
@@ -598,7 +922,27 @@ export function AppProvider({ children }) {
   )
 
   const updateTask = useCallback(
-    (id, patch, { silent = true } = {}) => {
+    async (id, patch, { silent = true } = {}) => {
+      if (getAuthToken()) {
+        try {
+          const apiPatch = {}
+          if (patch.title !== undefined) apiPatch.title = patch.title
+          if (patch.description !== undefined) apiPatch.description = patch.description
+          if (patch.status !== undefined) apiPatch.status = patch.status
+          if (patch.priority !== undefined) apiPatch.priority = patch.priority
+          if (patch.due !== undefined) apiPatch.dueDate = patch.due || null
+          if (patch.milestoneId !== undefined) apiPatch.milestoneId = patch.milestoneId || null
+          const res = await taskService.update(id, apiPatch)
+          setTasks((current) =>
+            current.map((task) => (task.id === id ? mapApiTask(res.task, { ...task, ...patch }) : task)),
+          )
+          if (!silent) toast('Task updated', 'success')
+          return
+        } catch (err) {
+          toast('Could not update task', 'error', err.message)
+          return
+        }
+      }
       setTasks((current) =>
         current.map((task) => (task.id === id ? { ...task, ...patch } : task)),
       )
@@ -608,7 +952,18 @@ export function AppProvider({ children }) {
   )
 
   const deleteTask = useCallback(
-    (id) => {
+    async (id) => {
+      if (getAuthToken()) {
+        try {
+          await taskService.remove(id)
+          setTasks((current) => current.filter((task) => task.id !== id))
+          toast('Task deleted', 'neutral')
+          return
+        } catch (err) {
+          toast('Could not delete task', 'error', err.message)
+          return
+        }
+      }
       setTasks((current) => current.filter((task) => task.id !== id))
       toast('Task deleted', 'neutral')
     },
@@ -616,7 +971,40 @@ export function AppProvider({ children }) {
   )
 
   const createProject = useCallback(
-    (values) => {
+    async (values) => {
+      if (getAuthToken()) {
+        try {
+          const res = await projectService.create({
+            name: values.name.trim(),
+            clientName: values.client.trim(),
+            description: (values.description || '').trim(),
+            status: 'Planning',
+            repoUrl: values.repo || '',
+          })
+          let doc = res.project
+          const initialMilestones = Array.isArray(values.milestones)
+            ? values.milestones
+                .map((item) => (typeof item === 'string' ? item.trim() : String(item?.label || '').trim()))
+                .filter(Boolean)
+            : []
+          for (const label of initialMilestones) {
+            const mRes = await projectService.addMilestone(toId(doc._id), label)
+            if (mRes?.project) doc = mRes.project
+          }
+          const project = mapApiProject(doc, {
+            category: values.category || 'Web app',
+            logo: values.logo || '',
+            dueDate: values.dueDate || 'Not set',
+          })
+          setProjects((current) => [project, ...current])
+          setSharing((current) => ({ ...current, [project.id]: mapApiSharing(doc) }))
+          toast('Project created', 'success', project.name)
+          return project
+        } catch (err) {
+          toast('Could not create project', 'error', err.message)
+          return null
+        }
+      }
       if (!hasPaidPlan && projects.length >= 1) {
         toast('Free plan limit', 'error', 'You can add only 1 project on the free plan. Pay to add more.')
         return null
@@ -682,8 +1070,74 @@ export function AppProvider({ children }) {
     [projects, toast, hasPaidPlan],
   )
 
+  const updateProjectRepo = useCallback(
+    async (projectId, repoUrl) => {
+      const clean = String(repoUrl || '').trim()
+      if (getAuthToken()) {
+        try {
+          const res = await projectService.update(projectId, { repoUrl: clean })
+          setProjects((current) =>
+            current.map((p) => (p.id === projectId ? mapApiProject(res.project, p) : p)),
+          )
+          toast(clean ? 'Repository linked' : 'Repository unlinked', 'success', clean || undefined)
+          return true
+        } catch (err) {
+          toast('Could not update repository', 'error', err.message)
+          return false
+        }
+      }
+      setProjects((current) =>
+        current.map((p) =>
+          p.id === projectId
+            ? {
+                ...p,
+                repo: clean
+                  ? { name: clean, branch: 'main', connected: true, lastSynced: 'Local' }
+                  : { name: null, branch: null, connected: false, lastSynced: null },
+              }
+            : p,
+        ),
+      )
+      toast(clean ? 'Repository linked' : 'Repository unlinked', 'success', clean || undefined)
+      return true
+    },
+    [toast],
+  )
+
   const addUpdate = useCallback(
-    (values, status) => {
+    async (values, status) => {
+      if (getAuthToken()) {
+        try {
+          const res = await updateService.create({
+            projectId: values.projectId,
+            title: values.title.trim(),
+            summary: (values.summary || '').trim(),
+            completed: values.completed,
+            inProgress: values.inProgress,
+            blockers: values.blockers,
+            status: status === 'published' ? 'Published' : 'Draft',
+          })
+          const update = mapApiUpdate(
+            res.update,
+            {
+              relatedTaskIds: values.relatedTaskIds,
+              githubRefs: values.githubRefs,
+              attachments: values.attachments,
+            },
+            profile?.name ?? 'You',
+          )
+          setUpdates((current) => [update, ...current])
+          toast(
+            status === 'published' ? 'Update published' : 'Draft saved',
+            'success',
+            status === 'published' ? 'Visible in the client view.' : update.title,
+          )
+          return update
+        } catch (err) {
+          toast('Could not save update', 'error', err.message)
+          return null
+        }
+      }
       const now = new Date().toISOString()
       const update = {
         id: `up-${Date.now()}`,
@@ -714,7 +1168,29 @@ export function AppProvider({ children }) {
   )
 
   const editUpdate = useCallback(
-    (id, values, status) => {
+    async (id, values, status) => {
+      if (getAuthToken()) {
+        try {
+          const apiPatch = {}
+          if (values?.title !== undefined) apiPatch.title = values.title
+          if (values?.summary !== undefined) apiPatch.summary = values.summary
+          if (values?.completed !== undefined) apiPatch.completed = values.completed
+          if (values?.inProgress !== undefined) apiPatch.inProgress = values.inProgress
+          if (values?.blockers !== undefined) apiPatch.blockers = values.blockers
+          if (status !== undefined) apiPatch.status = status === 'published' ? 'Published' : 'Draft'
+          const res = await updateService.update(id, apiPatch)
+          setUpdates((current) =>
+            current.map((update) =>
+              update.id === id ? mapApiUpdate(res.update, { ...update, ...values }, update.author) : update,
+            ),
+          )
+          toast(status === 'published' ? 'Update published' : 'Draft saved', 'success')
+          return
+        } catch (err) {
+          toast('Could not update entry', 'error', err.message)
+          return
+        }
+      }
       setUpdates((current) =>
         current.map((update) =>
           update.id === id
@@ -736,12 +1212,32 @@ export function AppProvider({ children }) {
     [toast],
   )
 
-  const setShareSettings = useCallback((projectId, patch) => {
-    setSharing((current) => ({
-      ...current,
-      [projectId]: { ...(current[projectId] ?? {}), ...patch },
-    }))
-  }, [])
+  const setShareSettings = useCallback(
+    async (projectId, patch) => {
+      setSharing((current) => ({
+        ...current,
+        [projectId]: { ...(current[projectId] ?? {}), ...patch },
+      }))
+      if (getAuthToken() && (patch.enabled !== undefined || patch.revoked !== undefined)) {
+        const nextEnabled = patch.revoked ? false : Boolean(patch.enabled)
+        try {
+          const res = await projectService.update(projectId, { shareEnabled: nextEnabled })
+          if (res?.project) {
+            setProjects((current) =>
+              current.map((p) => (p.id === projectId ? mapApiProject(res.project, p) : p)),
+            )
+            setSharing((current) => ({
+              ...current,
+              [projectId]: mapApiSharing(res.project, { ...(current[projectId] ?? {}), ...patch }),
+            }))
+          }
+        } catch (err) {
+          toast('Could not update sharing', 'error', err.message)
+        }
+      }
+    },
+    [toast],
+  )
 
   const markAllNotificationsRead = useCallback(() => {
     setNotifications((current) => current.map((item) => ({ ...item, read: true })))
@@ -753,81 +1249,146 @@ export function AppProvider({ children }) {
     )
   }, [])
 
-  const toggleMilestone = useCallback((projectId, milestoneId) => {
-    setProjects((current) =>
-      current.map((project) => {
-        if (project.id !== projectId) return project
-        const list = Array.isArray(project.milestones) ? project.milestones : []
-        return {
-          ...project,
-          milestones: list.map((m) => (m.id === milestoneId ? { ...m, done: !m.done } : m)),
+  const toggleMilestone = useCallback(
+    async (projectId, milestoneId) => {
+      if (getAuthToken()) {
+        try {
+          const res = await projectService.toggleMilestone(projectId, milestoneId)
+          setProjects((current) =>
+            current.map((project) => (project.id === projectId ? mapApiProject(res.project, project) : project)),
+          )
+          return
+        } catch (err) {
+          toast('Could not update milestone', 'error', err.message)
+          return
         }
-      }),
-    )
-  }, [])
+      }
+      setProjects((current) =>
+        current.map((project) => {
+          if (project.id !== projectId) return project
+          const list = Array.isArray(project.milestones) ? project.milestones : []
+          return {
+            ...project,
+            milestones: list.map((m) => (m.id === milestoneId ? { ...m, done: !m.done } : m)),
+          }
+        }),
+      )
+    },
+    [toast],
+  )
 
-  const addMilestone = useCallback((projectId, label) => {
-    const clean = String(label || '').trim()
-    if (!projectId || !clean) return null
-    const next = { id: `ms-${Date.now()}-${Math.random().toString(16).slice(2, 5)}`, label: clean, done: false }
-    setProjects((current) =>
-      current.map((project) => {
-        if (project.id !== projectId) return project
-        const list = Array.isArray(project.milestones) ? project.milestones : []
-        return { ...project, milestones: [...list, next] }
-      }),
-    )
-    toast('Milestone added', 'success', clean)
-    return next
-  }, [toast])
+  const addMilestone = useCallback(
+    async (projectId, label) => {
+      const clean = String(label || '').trim()
+      if (!projectId || !clean) return null
+      if (getAuthToken()) {
+        try {
+          const res = await projectService.addMilestone(projectId, clean)
+          const updated = mapApiProject(res.project, projects.find((p) => p.id === projectId))
+          setProjects((current) =>
+            current.map((project) => (project.id === projectId ? updated : project)),
+          )
+          toast('Milestone added', 'success', clean)
+          return updated.milestones[updated.milestones.length - 1] ?? null
+        } catch (err) {
+          toast('Could not add milestone', 'error', err.message)
+          return null
+        }
+      }
+      const next = { id: `ms-${Date.now()}-${Math.random().toString(16).slice(2, 5)}`, label: clean, done: false }
+      setProjects((current) =>
+        current.map((project) => {
+          if (project.id !== projectId) return project
+          const list = Array.isArray(project.milestones) ? project.milestones : []
+          return { ...project, milestones: [...list, next] }
+        }),
+      )
+      toast('Milestone added', 'success', clean)
+      return next
+    },
+    [projects, toast],
+  )
 
-  const removeMilestone = useCallback((projectId, milestoneId) => {
-    setProjects((current) =>
-      current.map((project) => {
-        if (project.id !== projectId) return project
-        const list = Array.isArray(project.milestones) ? project.milestones : []
-        return { ...project, milestones: list.filter((m) => m.id !== milestoneId) }
-      }),
-    )
-    setTasks((current) =>
-      current.map((task) => (task.milestoneId === milestoneId ? { ...task, milestoneId: '' } : task)),
-    )
-  }, [])
+  const removeMilestone = useCallback(
+    async (projectId, milestoneId) => {
+      if (getAuthToken()) {
+        try {
+          const res = await projectService.removeMilestone(projectId, milestoneId)
+          setProjects((current) =>
+            current.map((project) => (project.id === projectId ? mapApiProject(res.project, project) : project)),
+          )
+          setTasks((current) =>
+            current.map((task) => (task.milestoneId === milestoneId ? { ...task, milestoneId: '' } : task)),
+          )
+          return
+        } catch (err) {
+          toast('Could not remove milestone', 'error', err.message)
+          return
+        }
+      }
+      setProjects((current) =>
+        current.map((project) => {
+          if (project.id !== projectId) return project
+          const list = Array.isArray(project.milestones) ? project.milestones : []
+          return { ...project, milestones: list.filter((m) => m.id !== milestoneId) }
+        }),
+      )
+      setTasks((current) =>
+        current.map((task) => (task.milestoneId === milestoneId ? { ...task, milestoneId: '' } : task)),
+      )
+    },
+    [toast],
+  )
 
-  const sendProjectMessage = useCallback(({ projectId, senderRole, senderName, text }) => {
-    const clean = String(text || '').trim()
-    if (!projectId || !clean) return null
-    const msg = {
-      id: `msg-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
-      projectId,
-      senderRole: senderRole === 'client' ? 'client' : 'developer',
-      senderName: senderName || (senderRole === 'client' ? 'Client' : 'Developer'),
-      text: clean,
-      createdAt: new Date().toISOString(),
-    }
-    setMessages((current) => [...current, msg])
-    if (msg.senderRole === 'client') {
-      setNotifications((current) => [
-        {
-          id: `notif-${Date.now()}`,
-          title: `New message from ${msg.senderName}`,
-          body: clean.slice(0, 90),
-          time: 'Just now',
-          tone: 'blue',
-          href: `/projects/${projectId}/chat`,
-          read: false,
-        },
-        ...current,
-      ])
-    }
-    return msg
-  }, [])
+  const sendProjectMessage = useCallback(
+    async ({ projectId, senderRole, senderName, text }) => {
+      const clean = String(text || '').trim()
+      if (!projectId || !clean) return null
+      if (getAuthToken() && senderRole !== 'client') {
+        try {
+          const res = await messageService.send(projectId, clean)
+          const msg = mapApiMessage(res.message)
+          setMessages((current) => [...current, msg])
+          return msg
+        } catch (err) {
+          toast('Could not send message', 'error', err.message)
+          return null
+        }
+      }
+      const msg = {
+        id: `msg-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
+        projectId,
+        senderRole: senderRole === 'client' ? 'client' : 'developer',
+        senderName: senderName || (senderRole === 'client' ? 'Client' : 'Developer'),
+        text: clean,
+        createdAt: new Date().toISOString(),
+      }
+      setMessages((current) => [...current, msg])
+      if (msg.senderRole === 'client') {
+        setNotifications((current) => [
+          {
+            id: `notif-${Date.now()}`,
+            title: `New message from ${msg.senderName}`,
+            body: clean.slice(0, 90),
+            time: 'Just now',
+            tone: 'blue',
+            href: `/projects/${projectId}/chat`,
+            read: false,
+          },
+          ...current,
+        ])
+      }
+      return msg
+    },
+    [toast],
+  )
 
   const value = useMemo(
     () => ({
       session,
+      authLoading,
       isAuthenticated: Boolean(session?.email && profile),
-      isAdmin: normalizeEmail(session?.email) === ADMIN_EMAIL,
+      isAdmin: session?.role === 'admin' || normalizeEmail(session?.email) === ADMIN_EMAIL,
       allAccounts,
       allPurchases,
       allBugReports,
@@ -866,6 +1427,7 @@ export function AppProvider({ children }) {
       updateTask,
       deleteTask,
       createProject,
+      updateProjectRepo,
       addUpdate,
       editUpdate,
       setShareSettings,
@@ -879,6 +1441,7 @@ export function AppProvider({ children }) {
     }),
     [
       session,
+      authLoading,
       profile,
       allAccounts,
       allPurchases,
@@ -913,6 +1476,7 @@ export function AppProvider({ children }) {
       updateTask,
       deleteTask,
       createProject,
+      updateProjectRepo,
       addUpdate,
       editUpdate,
       setShareSettings,

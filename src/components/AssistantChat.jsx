@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import { GithubIcon } from './GithubIcon.jsx'
 import { assistantPrompts, assistantReplies, fallbackReply } from '../data/mock'
+import { assistantService, getAuthToken } from '../services'
 import { useApp } from '../state/store'
 import { Badge, Button, Ring } from './ui'
 
@@ -202,6 +203,89 @@ function SourceChips({ sources }) {
   )
 }
 
+function renderInline(text) {
+  const parts = []
+  const pattern = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*)/g
+  let last = 0
+  let match
+  while ((match = pattern.exec(text)) !== null) {
+    if (match.index > last) parts.push(text.slice(last, match.index))
+    const token = match[0]
+    const key = `${match.index}-${token.length}`
+    if (token.startsWith('**')) parts.push(<strong key={key}>{token.slice(2, -2)}</strong>)
+    else if (token.startsWith('`')) parts.push(<code key={key}>{token.slice(1, -1)}</code>)
+    else parts.push(<em key={key}>{token.slice(1, -1)}</em>)
+    last = match.index + token.length
+  }
+  if (last < text.length) parts.push(text.slice(last))
+  return parts
+}
+
+function FormattedText({ text }) {
+  const lines = String(text || '').replace(/\r\n/g, '\n').split('\n')
+  const blocks = []
+  let i = 0
+
+  while (i < lines.length) {
+    const line = lines[i].trim()
+    if (!line) {
+      i += 1
+      continue
+    }
+
+    if (/^[-*•]\s+/.test(line)) {
+      const items = []
+      while (i < lines.length && /^[-*•]\s+/.test(lines[i].trim())) {
+        items.push(lines[i].trim().replace(/^[-*•]\s+/, ''))
+        i += 1
+      }
+      blocks.push(
+        <ul key={`ul-${i}`} className="msg__list">
+          {items.map((item, idx) => <li key={idx}>{renderInline(item)}</li>)}
+        </ul>,
+      )
+      continue
+    }
+
+    if (/^\d+\.\s+/.test(line)) {
+      const items = []
+      while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+        items.push(lines[i].trim().replace(/^\d+\.\s+/, ''))
+        i += 1
+      }
+      blocks.push(
+        <ol key={`ol-${i}`} className="msg__list">
+          {items.map((item, idx) => <li key={idx}>{renderInline(item)}</li>)}
+        </ol>,
+      )
+      continue
+    }
+
+    if (/^#{1,3}\s+/.test(line)) {
+      blocks.push(
+        <p key={`h-${i}`} className="msg__heading">
+          <strong>{renderInline(line.replace(/^#{1,3}\s+/, ''))}</strong>
+        </p>,
+      )
+      i += 1
+      continue
+    }
+
+    const para = []
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !/^([-*•]|\d+\.|#{1,3})\s+/.test(lines[i].trim())
+    ) {
+      para.push(lines[i].trim())
+      i += 1
+    }
+    blocks.push(<p key={`p-${i}`}>{renderInline(para.join(' '))}</p>)
+  }
+
+  return blocks.length ? <div className="msg__formatted">{blocks}</div> : <p>{text}</p>
+}
+
 function Message({ message }) {
   const isUser = message.role === 'user'
   return (
@@ -216,7 +300,7 @@ function Message({ message }) {
       </span>
       <div className="msg__content">
         <div className={`msg__bubble ${isUser ? 'is-user' : ''}`}>
-          <p>{message.text}</p>
+          {isUser ? <p>{message.text}</p> : <FormattedText text={message.text} />}
         </div>
         {message.blocks?.length ? (
           <div className="msg__blocks">
@@ -250,6 +334,7 @@ function Loading() {
 export function AssistantChat({ projectId, compact = false, starterMessage }) {
   const { projects, updates } = useApp()
   const project = projects.find((item) => item.id === projectId)
+  const hasBackend = Boolean(getAuthToken())
   const [messages, setMessages] = useState(() => [
     {
       id: 'welcome',
@@ -257,14 +342,14 @@ export function AssistantChat({ projectId, compact = false, starterMessage }) {
       text:
         starterMessage ??
         (project
-          ? `I can summarise ${project.name} for you — progress, blockers, tasks and repository activity all come from this workspace’s sample data. What would you like to know?`
-          : 'Ask me about any project in the workspace. I answer from the mock updates, tasks and repository activity stored in this demo.'),
+          ? `I can summarise ${project.name} for you — progress, blockers, tasks, and updates from your workspace. What would you like to know?`
+          : 'Ask me about any project, task, milestone, or update in your Tusk workspace.'),
       sources: project
         ? [
             { kind: 'Update', label: latestUpdateTitle(updates, project.id), meta: 'Latest' },
-            { kind: 'Workspace', label: `${project.client} project`, meta: 'Demo data' },
+            { kind: 'Workspace', label: `${project.client} project`, meta: hasBackend ? 'Live' : 'Demo' },
           ]
-        : [{ kind: 'Workspace', label: 'Sample workspace data', meta: 'Demo only' }],
+        : [{ kind: 'Workspace', label: hasBackend ? 'Tusk workspace' : 'Sample workspace data', meta: hasBackend ? 'Groq AI' : 'Demo' }],
       time: 'Now',
     },
   ])
@@ -292,16 +377,51 @@ export function AssistantChat({ projectId, compact = false, starterMessage }) {
     return assistantPrompts
   }, [project])
 
-  const send = (text) => {
+  const send = async (text) => {
     const value = (text ?? input).trim()
     if (!value || loading) return
     const stamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    const prior = messages.filter((m) => m.id !== 'welcome').map((m) => ({ role: m.role, text: m.text }))
     setMessages((current) => [
       ...current,
       { id: `u-${Date.now()}`, role: 'user', text: value, time: stamp },
     ])
     setInput('')
     setLoading(true)
+
+    if (getAuthToken()) {
+      try {
+        const res = await assistantService.chat({
+          message: value,
+          projectId: projectId || null,
+          history: prior,
+        })
+        setMessages((current) => [
+          ...current,
+          {
+            id: `a-${Date.now()}`,
+            role: 'assistant',
+            text: res.reply,
+            sources: res.sources,
+            time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          },
+        ])
+      } catch (err) {
+        setMessages((current) => [
+          ...current,
+          {
+            id: `a-${Date.now()}`,
+            role: 'assistant',
+            text: `Could not reach Groq AI: ${err.message}`,
+            time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          },
+        ])
+      } finally {
+        setLoading(false)
+      }
+      return
+    }
+
     timerRef.current = setTimeout(() => {
       const reply = assistantReplies.find((item) => item.match.test(value)) ?? fallbackReply
       setMessages((current) => [
@@ -333,7 +453,7 @@ export function AssistantChat({ projectId, compact = false, starterMessage }) {
           <span>
             <span className="assistant__name">Project assistant</span>
             <span className="assistant__meta">
-              {project ? project.name : 'All projects'} · mock responses
+              {project ? project.name : 'All projects'} · {hasBackend ? 'Groq AI' : 'mock responses'}
             </span>
           </span>
         </div>

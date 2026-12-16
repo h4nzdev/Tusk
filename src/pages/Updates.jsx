@@ -239,7 +239,7 @@ export function UpdateEditor({ updateId }) {
   }
   const wordCount = wordsOf(values)
 
-  const save = (status) => {
+  const save = async (status) => {
     if (!form.projectId) {
       setError('Select a project before saving this update.')
       setMode('write')
@@ -257,11 +257,12 @@ export function UpdateEditor({ updateId }) {
     }
     setError('')
     if (existing) {
-      editUpdate(existing.id, values, status)
+      await editUpdate(existing.id, values, status)
       if (status === 'published') navigate('/updates')
       return
     }
-    const created = addUpdate(values, status)
+    const created = await addUpdate(values, status)
+    if (!created) return
     if (status === 'published') navigate('/updates')
     else navigate(`/updates/${created.id}/edit`)
   }

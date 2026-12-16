@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
 import {
   ArrowLeft,
@@ -10,7 +10,8 @@ import {
   Sparkles,
 } from 'lucide-react'
 import { GithubIcon } from '../components/GithubIcon.jsx'
-import { useApp } from '../state/store'
+import { mapApiMessage, mapApiProject, mapApiTask, mapApiUpdate, useApp } from '../state/store'
+import { clientService } from '../services'
 import { useRouter } from '../lib/router'
 import {
   formatDate,
@@ -26,10 +27,53 @@ import { UpdateBody } from '../components/UpdateCard'
 import { Brand } from '../components/Sidebar'
 
 export function ClientView({ projectId }) {
-  const { projects, tasks, updates, sharing } = useApp()
+  const { projects, tasks, updates, sharing, toast } = useApp()
   const { navigate } = useRouter()
   const [tab, setTab] = useState('overview')
-  const project = projects.find((item) => item.id === projectId)
+  const [remote, setRemote] = useState(null)
+  const [loadingRemote, setLoadingRemote] = useState(false)
+  const localProject = projects.find((item) => item.id === projectId || item.shareToken === projectId)
+
+  useEffect(() => {
+    if (localProject || !projectId) return undefined
+    let cancelled = false
+    setLoadingRemote(true)
+    clientService
+      .getSharedProject(projectId)
+      .then((res) => {
+        if (cancelled) return
+        setRemote({
+          project: mapApiProject(res.project),
+          tasks: (res.tasks || []).map((t) => mapApiTask(t)),
+          updates: (res.updates || []).map((u) => mapApiUpdate(u, null, 'Team')),
+          messages: (res.messages || []).map(mapApiMessage),
+        })
+      })
+      .catch(() => {
+        if (!cancelled) setRemote(null)
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingRemote(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [localProject, projectId])
+
+  const project = localProject || remote?.project
+  const viewTasks = localProject ? tasks : (remote?.tasks ?? [])
+  const viewUpdates = localProject ? updates : (remote?.updates ?? [])
+
+  if (loadingRemote) {
+    return (
+      <div className="client-shell">
+        <div className="client-empty">
+          <Brand />
+          <h1>Loading shared project…</h1>
+        </div>
+      </div>
+    )
+  }
 
   if (!project) {
     return (
@@ -46,13 +90,23 @@ export function ClientView({ projectId }) {
     )
   }
 
-  const stats = taskStats(tasksForProject(tasks, project.id))
-  const published = updates
+  const handleSharedSend = async ({ text, senderName }) => {
+    try {
+      const res = await clientService.postMessage(projectId, { text, senderName })
+      const msg = mapApiMessage(res.message)
+      setRemote((current) => (current ? { ...current, messages: [...current.messages, msg] } : current))
+    } catch (err) {
+      toast('Could not send message', 'error', err.message)
+    }
+  }
+
+  const stats = taskStats(tasksForProject(viewTasks, project.id))
+  const published = viewUpdates
     .filter((update) => update.projectId === project.id && update.status === 'published')
     .sort((a, b) => new Date(b.publishedAt) - new Date(a.publishedAt))
   const repo = project.repo?.connected && project.repo?.name ? { name: project.repo.name, pulls: [], commits: [] } : null
   const settings = sharing[project.id]
-  const shareOn = settings?.enabled && !settings.revoked
+  const shareOn = localProject ? (settings?.enabled && !settings.revoked) : true
   const lastUpdated = published[0]?.publishedAt
   const isChatMode = tab === 'chat' || tab === 'ai'
 
@@ -158,7 +212,7 @@ export function ClientView({ projectId }) {
                 {(project.milestones?.length || 0) > 0 ? (
                   <ul className="client-milestones">
                     {project.milestones.map((m) => {
-                      const linked = tasksForProject(tasks, project.id).filter((t) => t.milestoneId === m.id)
+                      const linked = tasksForProject(viewTasks, project.id).filter((t) => t.milestoneId === m.id)
                       const linkedDone = linked.filter((t) => t.status === 'Completed').length
                       const milestonePercent = m.done ? 100 : linked.length ? Math.round((linkedDone / linked.length) * 100) : 0
                       return (
@@ -264,7 +318,12 @@ export function ClientView({ projectId }) {
         ) : tab === 'chat' ? (
           <section className="client-chat-full" aria-label="Team chat">
             <div className="card card--flush client-assistant client-assistant--full">
-              <ProjectChat project={project} role="client" />
+              <ProjectChat
+                project={project}
+                role="client"
+                messagesOverride={localProject ? undefined : remote?.messages}
+                onSend={localProject ? undefined : handleSharedSend}
+              />
             </div>
           </section>
         ) : (

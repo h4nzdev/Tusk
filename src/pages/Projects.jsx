@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   ArrowRight,
@@ -14,6 +14,7 @@ import {
 import { GithubIcon } from '../components/GithubIcon.jsx'
 import { useApp } from '../state/store'
 import { useRouter } from '../lib/router'
+import { getAuthToken, githubService } from '../services'
 import { PROJECT_TONE, projectProgress, taskStats, tasksForProject } from '../lib/derive'
 import {
   Badge,
@@ -176,8 +177,69 @@ export function Projects() {
   const [form, setForm] = useState({ name: '', client: '', category: 'Web app', logo: '', description: '', repo: '', dueDate: '', milestones: [] })
   const [milestoneDraft, setMilestoneDraft] = useState('')
   const [error, setError] = useState('')
+  const [ghRepos, setGhRepos] = useState([])
+  const [ghConnected, setGhConnected] = useState(false)
+  const [ghLoading, setGhLoading] = useState(false)
+  const [ghConnecting, setGhConnecting] = useState(false)
+  const [creating, setCreating] = useState(false)
   const fileInputRef = useRef(null)
   const logoInputRef = useRef(null)
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const params = new URLSearchParams(window.location.search)
+    const status = params.get('github')
+    if (!status) return
+    if (status === 'connected') {
+      toast('GitHub connected', 'success', 'Pick a repository to import.')
+      setModalOpen(true)
+    } else if (status === 'error') {
+      toast('GitHub connection failed', 'error', (params.get('reason') || 'unknown').replace(/_/g, ' '))
+    }
+    params.delete('github')
+    params.delete('reason')
+    const clean = params.toString()
+    window.history.replaceState({}, '', `${window.location.pathname}${clean ? `?${clean}` : ''}`)
+  }, [toast])
+
+  useEffect(() => {
+    if (!modalOpen || !getAuthToken()) return
+    let cancelled = false
+    setGhLoading(true)
+    githubService
+      .listRepos()
+      .then((res) => {
+        if (cancelled) return
+        setGhRepos(Array.isArray(res?.repos) ? res.repos : [])
+        setGhConnected(true)
+      })
+      .catch(() => {
+        if (cancelled) return
+        setGhRepos([])
+        setGhConnected(false)
+      })
+      .finally(() => {
+        if (!cancelled) setGhLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [modalOpen])
+
+  const connectGithubForImport = async () => {
+    if (!getAuthToken()) {
+      toast('Sign in to backend first', 'error', 'Sign out and sign back in with your email/Google account so your session has a backend token.')
+      return
+    }
+    setGhConnecting(true)
+    try {
+      const res = await githubService.getConnectUrl('/projects')
+      if (res?.url) window.location.assign(res.url)
+    } catch (err) {
+      toast('Could not connect GitHub', 'error', err.message)
+      setGhConnecting(false)
+    }
+  }
 
   const filtered = useMemo(() => {
     const term = query.trim().toLowerCase()
@@ -248,14 +310,16 @@ export function Projects() {
   }
 
   const pickGithubRepo = (item) => {
+    const slug = item.fullName || item.repo
+    const prettyName = item.name || slug.split('/')[1]?.replace(/[-_]+/g, ' ') || slug
     setForm((current) => ({
       ...current,
-      repo: item.repo,
-      name: current.name || item.name,
-      category: item.category,
-      description: current.description || item.description,
+      repo: slug,
+      name: current.name || prettyName,
+      category: item.category || current.category,
+      description: current.description || item.description || '',
     }))
-    toast(`Loaded ${item.repo} (mock)`, 'success')
+    toast(`Imported ${slug}`, 'success')
   }
 
   const handleRepoChange = (raw) => {
@@ -289,15 +353,18 @@ export function Projects() {
     reader.readAsDataURL(file)
   }
 
-  const submitProject = (event) => {
+  const submitProject = async (event) => {
     event.preventDefault()
+    if (creating) return
     if (!form.name.trim() || !form.client.trim()) {
       setError('Project name and client are required.')
       return
     }
     const extra = milestoneDraft.trim()
     const payload = extra ? { ...form, milestones: [...form.milestones, extra] } : form
-    const project = createProject(payload)
+    setCreating(true)
+    const project = await createProject(payload)
+    setCreating(false)
     if (!project) return
     setModalOpen(false)
     setForm({ name: '', client: '', category: 'Web app', logo: '', description: '', repo: '', dueDate: '', milestones: [] })
@@ -412,19 +479,29 @@ export function Projects() {
 
       <Modal
         open={modalOpen}
-        onClose={() => setModalOpen(false)}
+        onClose={() => { if (!creating) setModalOpen(false) }}
         title="New project"
-        description="Projects are stored in this browser session only."
+        description={getAuthToken() ? 'Saved to your Tusk workspace.' : 'Projects are stored in this browser session only.'}
         footer={
           <>
             <span className="modal__footer-spacer" />
-            <Button variant="secondary" onClick={() => setModalOpen(false)}>Cancel</Button>
-            <Button variant="primary" type="submit" form="project-form">Create project</Button>
+            <Button variant="secondary" onClick={() => setModalOpen(false)} disabled={creating}>Cancel</Button>
+            <Button variant="primary" type="submit" form="project-form" disabled={creating}>
+              {creating ? 'Creating…' : 'Create project'}
+            </Button>
           </>
         }
       >
         <form id="project-form" className="form" onSubmit={submitProject}>
-          <Field label="Import from GitHub" htmlFor="project-repo" hint="Pick a sample repo or paste a GitHub URL / owner/repo to prefill.">
+          <Field
+            label="Import from GitHub"
+            htmlFor="project-repo"
+            hint={
+              ghConnected
+                ? 'Select one of your GitHub repositories or paste any owner/repo URL to prefill.'
+                : 'Paste a public owner/repo URL, or connect GitHub to import your private & public repos.'
+            }
+          >
             <span className="input-with-icon">
               <GithubIcon size={15} aria-hidden="true" />
               <input
@@ -436,17 +513,43 @@ export function Projects() {
               />
             </span>
             <div className="milestone-tools">
-              {MOCK_GITHUB_REPOS.map((item) => (
+              {ghConnected ? (
+                ghRepos.length > 0 ? (
+                  <>
+                    <select
+                      className="gh-select"
+                      value={ghRepos.some((r) => r.fullName === form.repo) ? form.repo : ''}
+                      onChange={(e) => {
+                        const chosen = ghRepos.find((r) => r.fullName === e.target.value)
+                        if (chosen) pickGithubRepo(chosen)
+                      }}
+                      aria-label="Import from your GitHub repositories"
+                      style={{ flex: 1, minWidth: 220 }}
+                    >
+                      <option value="">Choose from your GitHub repos ({ghRepos.length})…</option>
+                      {ghRepos.map((r) => (
+                        <option key={r.fullName} value={r.fullName}>
+                          {r.fullName}{r.private ? ' (private)' : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </>
+                ) : (
+                  <span className="muted" style={{ fontSize: 12 }}>
+                    {ghLoading ? 'Loading your GitHub repositories…' : 'No repositories found on your GitHub account.'}
+                  </span>
+                )
+              ) : (
                 <button
-                  key={item.repo}
                   type="button"
                   className="milestone-tool"
-                  onClick={() => pickGithubRepo(item)}
+                  onClick={connectGithubForImport}
+                  disabled={ghConnecting || ghLoading}
                 >
                   <GithubIcon size={12} aria-hidden="true" />
-                  {item.repo}
+                  {ghConnecting ? 'Redirecting to GitHub…' : ghLoading ? 'Checking GitHub…' : 'Connect GitHub to browse your repos'}
                 </button>
-              ))}
+              )}
             </div>
           </Field>
           <div className="form-grid">

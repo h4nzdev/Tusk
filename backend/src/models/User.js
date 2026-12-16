@@ -9,6 +9,10 @@ const userSchema = new mongoose.Schema(
     role: { type: String, enum: ['developer', 'client', 'admin'], default: 'developer' },
     plan: { type: String, enum: ['free', 'paid'], default: 'free' },
     isActive: { type: Boolean, default: true },
+    githubUsername: { type: String, default: '', trim: true },
+    githubAccessToken: { type: String, default: '', select: false },
+    googleId: { type: String, default: '', index: true },
+    avatar: { type: String, default: '' },
   },
   { timestamps: true },
 );
@@ -31,6 +35,10 @@ userSchema.methods.toSafeObject = function toSafeObject() {
     role: this.role,
     plan: this.plan,
     isActive: this.isActive,
+    githubUsername: this.githubUsername || '',
+    githubConnected: Boolean(this.githubUsername),
+    googleConnected: Boolean(this.googleId),
+    avatar: this.avatar || '',
     createdAt: this.createdAt,
   };
 };

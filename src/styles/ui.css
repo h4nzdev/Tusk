@@ -575,6 +575,41 @@
   padding-left: 33px;
 }
 
+.input-with-action {
+  position: relative;
+  display: block;
+}
+
+.input-with-action .input {
+  padding-right: 38px;
+}
+
+.input-action {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+.input-action:hover {
+  color: var(--text-primary);
+}
+
+.input-action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 .select {
   position: relative;
   display: block;
