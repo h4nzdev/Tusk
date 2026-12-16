@@ -130,6 +130,32 @@ export function ProjectDetail({ projectId, tab = 'overview' }) {
     }
   }
 
+  const generateMilestones = async () => {
+    if (bulkAiBusy) return
+    if (!getAuthToken()) {
+      toast('Sign in to use Groq AI', 'error', 'AI milestone generation requires a backend session.')
+      return
+    }
+    setBulkAiBusy(true)
+    try {
+      const res = await assistantService.draftTasks({
+        kind: 'milestones',
+        projectId: project.id,
+        projectName: project.name,
+        projectDescription: project.description || '',
+        prompt: newMilestone.trim(),
+        existingTitles: (project.milestones || []).map((m) => m.label),
+      })
+      // Sequential: each add returns the server's full milestone list, so order is kept.
+      for (const label of res?.titles || []) await addMilestone(project.id, label)
+      setNewMilestone('')
+    } catch (err) {
+      toast('AI generation failed', 'error', err.message)
+    } finally {
+      setBulkAiBusy(false)
+    }
+  }
+
   if (!project) {
     return (
       <div className="page">
@@ -576,6 +602,17 @@ export function ProjectDetail({ projectId, tab = 'overview' }) {
                     />
                     <Button variant="secondary" size="sm" type="submit" icon={Plus} disabled={!newMilestone.trim()}>
                       Add
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      type="button"
+                      icon={Sparkles}
+                      disabled={bulkAiBusy}
+                      onClick={generateMilestones}
+                      title="Generate milestones with AI (text in the box is used as a hint)"
+                    >
+                      {bulkAiBusy ? 'Generating…' : 'Generate with AI'}
                     </Button>
                   </form>
                 </section>

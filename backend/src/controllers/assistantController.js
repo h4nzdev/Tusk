@@ -782,11 +782,12 @@ export const draftTasks = asyncHandler(async (req, res) => {
   const projectName = String(req.body.projectName || '').trim();
   const projectDescription = String(req.body.projectDescription || '').trim();
   const prompt = String(req.body.prompt || '').trim();
+  const forMilestones = req.body.kind === 'milestones';
   const clientExisting = Array.isArray(req.body.existingTitles)
     ? req.body.existingTitles.map((t) => String(t || '').trim()).filter(Boolean).slice(0, 25)
     : [];
 
-  if (!milestoneLabel && !prompt) {
+  if (!forMilestones && !milestoneLabel && !prompt) {
     throw new AppError('Milestone name or prompt is required.', 400);
   }
   if (req.params?.token && req.user.aiModules?.clientPortalAi === false) {
@@ -848,7 +849,7 @@ export const draftTasks = asyncHandler(async (req, res) => {
     repoContext?.sourceTree?.length ? `Repository files:\n${repoContext.sourceTree.slice(0, 35).join(', ')}` : '',
     repoContext?.readmeText ? `README excerpt:\n${repoContext.readmeText.slice(0, 900)}` : '',
     codeSnippets ? `Relevant source files:\n${codeSnippets}` : '',
-    existingTitles.length ? `Existing tasks (do not duplicate): ${existingTitles.join('; ')}` : '',
+    existingTitles.length ? `Existing ${forMilestones ? 'milestones' : 'tasks'} (do not duplicate): ${existingTitles.join('; ')}` : '',
     prompt ? `Developer notes / focus:\n${prompt}` : '',
   ]
     .filter(Boolean)
@@ -857,7 +858,12 @@ export const draftTasks = asyncHandler(async (req, res) => {
   const messages = [
     {
       role: 'system',
-      content:
+      content: forMilestones
+        ? 'You are a senior software engineer planning the delivery roadmap for a project in Tusk.\n' +
+          'Use the project description, repository files, dependencies and existing work provided to suggest 4 to 6 sequential milestone phases that take the project from its current state to delivery.\n' +
+          'Return ONLY a JSON object: { "reason": "1 concise sentence explaining what you saw and why these phases fit", "titles": ["Milestone 1", "Milestone 2", ...] }\n' +
+          'Rules: each title must be a short phase name (max 50 chars, e.g. "Auth & user accounts"), ordered by when it should happen, specific to this project, and never duplicate existing milestones.'
+        :
         'You are a senior software engineer planning concrete tasks for a specific milestone in Tusk.\n' +
         'Use the actual repository files, dependencies, architecture, and existing tasks provided to suggest 4 to 6 specific, realistic next engineering tasks for the target milestone.\n' +
         'Return ONLY a JSON object: { "reason": "1 concise sentence explaining what you saw in the project/codebase and why these tasks fit", "titles": ["Task 1", "Task 2", ...] }\n' +

@@ -32,10 +32,10 @@ export const assistantService = {
     }).then(emitAiUsage)
   },
 
-  draftTasks({ projectId = '', milestoneLabel, projectName = '', projectDescription = '', prompt = '', existingTitles = [] }) {
+  draftTasks({ projectId = '', milestoneLabel, projectName = '', projectDescription = '', prompt = '', existingTitles = [], kind = 'tasks' }) {
     return apiRequest('/assistant/draft-tasks', {
       method: 'POST',
-      body: { projectId, milestoneLabel, projectName, projectDescription, prompt, existingTitles },
+      body: { projectId, milestoneLabel, projectName, projectDescription, prompt, existingTitles, kind },
     }).then(emitAiUsage)
   },
 
