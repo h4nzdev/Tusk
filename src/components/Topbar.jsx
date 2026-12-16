@@ -9,6 +9,7 @@ import {
   Menu,
   Search,
   Settings,
+  Sparkles,
   UserRound,
 } from 'lucide-react'
 import { useApp } from '../state/store'
@@ -36,7 +37,7 @@ function useOutsideClose(open, onClose) {
 }
 
 export function Topbar({ navigate, onOpenSearch, onOpenMenu, isMobile, back = null }) {
-  const { notifications, markAllNotificationsRead, markNotificationRead, profile, logout, projects } = useApp()
+  const { notifications, markAllNotificationsRead, markNotificationRead, profile, logout, projects, aiUsage } = useApp()
   const [bellOpen, setBellOpen] = useState(false)
   const [profileOpen, setProfileOpen] = useState(false)
   const bellRef = useOutsideClose(bellOpen, () => setBellOpen(false))
@@ -55,15 +56,41 @@ export function Topbar({ navigate, onOpenSearch, onOpenMenu, isMobile, back = nu
             <span>{back.label}</span>
           </button>
         ) : null}
+        <button type="button" className="search-trigger" onClick={onOpenSearch} aria-label="Search workspace">
+          <Search size={15} aria-hidden="true" />
+          <span className="search-trigger__text">Search projects, tasks, updates…</span>
+          <kbd className="search-trigger__kbd">⌘K</kbd>
+        </button>
       </div>
 
       <div className="topbar__right">
-        <button type="button" className="search-trigger" onClick={onOpenSearch} aria-label="Search workspace">
-          <Search size={15} aria-hidden="true" />
-          <span className="search-trigger__text">Search</span>
-          <kbd className="search-trigger__kbd">⌘K</kbd>
-        </button>
-
+        {aiUsage ? (
+          <button
+            type="button"
+            className={`topbar-ai ${
+              aiUsage.unlimited
+                ? 'is-unlimited'
+                : aiUsage.remaining === 0
+                  ? 'is-empty'
+                  : aiUsage.remaining <= 1
+                    ? 'is-low'
+                    : ''
+            }`}
+            onClick={() => navigate('/settings?tab=ai')}
+            title={
+              aiUsage.unlimited
+                ? aiUsage.byok
+                  ? 'Using your own Groq API key (unlimited)'
+                  : 'Unlimited Groq AI access'
+                : `${aiUsage.remaining} of ${aiUsage.limit} free daily Groq AI requests left · Click to add your own key`
+            }
+          >
+            <Sparkles size={13} aria-hidden="true" />
+            <span className="tabular">
+              {aiUsage.unlimited ? (aiUsage.byok ? 'BYOK · ∞' : 'AI · ∞') : `${aiUsage.remaining}/${aiUsage.limit} AI`}
+            </span>
+          </button>
+        ) : null}
         <div className="popover-anchor" ref={bellRef}>
           <button
             type="button"
@@ -115,7 +142,7 @@ export function Topbar({ navigate, onOpenSearch, onOpenMenu, isMobile, back = nu
                   ))}
                 </ul>
                 <div className="popover__foot">
-                  <span className="muted">Saved locally in this browser.</span>
+                  <span className="muted">Live updates via Socket.IO</span>
                 </div>
               </motion.div>
             ) : null}
@@ -167,8 +194,8 @@ export function Topbar({ navigate, onOpenSearch, onOpenMenu, isMobile, back = nu
                 <button type="button" className="menu-item" onClick={() => { logout(); setProfileOpen(false) }}>Sign out</button>
                 <div className="popover__separator" />
                 <div className="popover__foot popover__foot--split">
-                  <span className="muted">Demo workspace</span>
-                  <Badge tone="gray"><Cloud size={11} aria-hidden="true" /> Local only</Badge>
+                  <span className="muted">Tusk workspace</span>
+                  <Badge tone="green"><Cloud size={11} aria-hidden="true" /> Synced</Badge>
                 </div>
               </motion.div>
             ) : null}

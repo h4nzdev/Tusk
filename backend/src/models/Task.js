@@ -7,7 +7,7 @@ const taskSchema = new mongoose.Schema(
     milestoneId: { type: mongoose.Schema.Types.ObjectId, default: null },
     title: { type: String, required: true, trim: true },
     description: { type: String, default: '', trim: true },
-    status: { type: String, enum: ['To do', 'In progress', 'Done'], default: 'To do' },
+    status: { type: String, enum: ['To do', 'In progress', 'In review', 'Completed', 'Done'], default: 'To do' },
     priority: { type: String, enum: ['Low', 'Medium', 'High'], default: 'Medium' },
     dueDate: { type: Date, default: null },
   },

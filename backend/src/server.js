@@ -1,7 +1,9 @@
+import http from 'node:http';
 import 'dotenv/config';
 import cors from 'cors';
 import express from 'express';
 import { connectDb } from './config/db.js';
+import { initSocket } from './utils/socket.js';
 import authRoutes from './routes/authRoutes.js';
 import projectRoutes from './routes/projectRoutes.js';
 import taskRoutes from './routes/taskRoutes.js';
@@ -12,6 +14,8 @@ import bugRoutes from './routes/bugRoutes.js';
 import githubRoutes from './routes/githubRoutes.js';
 import assistantRoutes from './routes/assistantRoutes.js';
 import paymentRoutes from './routes/paymentRoutes.js';
+import adminRoutes from './routes/adminRoutes.js';
+import notificationRoutes from './routes/notificationRoutes.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
 
 const app = express();
@@ -47,14 +51,19 @@ app.use('/api/bugs', bugRoutes);
 app.use('/api/github', githubRoutes);
 app.use('/api/assistant', assistantRoutes);
 app.use('/api/payments', paymentRoutes);
+app.use('/api/admin', adminRoutes);
+app.use('/api/notifications', notificationRoutes);
 
 app.use(notFound);
 app.use(errorHandler);
 
+const httpServer = http.createServer(app);
+initSocket(httpServer, clientOrigin);
+
 async function start() {
   try {
     await connectDb();
-    app.listen(port, () => {
+    httpServer.listen(port, () => {
       console.log(`Tusk backend running on http://localhost:${port}`);
     });
   } catch (error) {

@@ -5,6 +5,7 @@ import {
   CircleCheck,
   FileText,
   FolderClosed,
+  GitFork,
   LayoutGrid,
   Settings,
   Share2,
@@ -19,30 +20,18 @@ export function Brand({ compact = false }) {
       <span className="brand__mark" aria-hidden="true">
         <img src="/logo-256.webp" alt="" className="brand__logo" width="34" height="34" />
       </span>
-      <motion.span
-        className="brand__word"
-        initial={false}
-        animate={{ opacity: compact ? 0 : 1, width: compact ? 0 : 'auto' }}
-        transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
-        style={{ overflow: 'hidden', whiteSpace: 'nowrap' }}
-      >
+      <span className="brand__word" aria-hidden={compact}>
         Tusk<span className="brand__dot" aria-hidden="true" />
-      </motion.span>
+      </span>
     </span>
   )
 }
 
 function FadeLabel({ show, children, className = '' }) {
   return (
-    <motion.span
-      className={className}
-      initial={false}
-      animate={{ opacity: show ? 1 : 0, x: show ? 0 : -4 }}
-      transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
-      aria-hidden={!show}
-    >
+    <span className={className} aria-hidden={!show}>
       {children}
-    </motion.span>
+    </span>
   )
 }
 
@@ -52,6 +41,7 @@ const NAV = [
     items: [
       { to: '/overview', label: 'Overview', icon: LayoutGrid },
       { to: '/projects', label: 'Projects', icon: FolderClosed },
+      { to: '/roadmap', label: 'Roadmap', icon: GitFork },
       { to: '/tasks', label: 'Tasks', icon: CircleCheck },
       { to: '/updates', label: 'Updates', icon: FileText },
     ],
@@ -87,7 +77,15 @@ function NavList({ path, navigate, collapsed, onNavigate, openTaskCount }) {
               <button
                 type="button"
                 className={`nav-item ${active ? 'is-active' : ''}`}
-                data-tour={item.to === '/projects' ? 'sidebar-projects' : item.to === '/tasks' ? 'sidebar-tasks' : undefined}
+                data-tour={
+                  item.to === '/projects'
+                    ? 'sidebar-projects'
+                    : item.to === '/roadmap'
+                      ? 'sidebar-roadmap'
+                      : item.to === '/tasks'
+                        ? 'sidebar-tasks'
+                        : undefined
+                }
                 onClick={() => {
                   navigate(item.to)
                   onNavigate?.()
@@ -115,7 +113,7 @@ function NavList({ path, navigate, collapsed, onNavigate, openTaskCount }) {
 }
 
 export function Sidebar({ collapsed, onToggle, path, navigate }) {
-  const { tasks, profile } = useApp()
+  const { tasks, profile, hasPaidPlan } = useApp()
   const openTaskCount = tasks.filter((task) => task.status !== 'Completed').length
   const workspaceInitials = profile?.name
     ? profile.name.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join('').toUpperCase()
@@ -154,21 +152,14 @@ export function Sidebar({ collapsed, onToggle, path, navigate }) {
           <Settings size={17} strokeWidth={2} aria-hidden="true" className="nav-item__icon" />
           <FadeLabel show={!collapsed} className="nav-item__label">Settings</FadeLabel>
         </button>
-        <motion.div
-          className="sidebar__workspace"
-          initial={false}
-          animate={{ opacity: collapsed ? 0 : 1, height: collapsed ? 0 : 'auto', marginTop: collapsed ? 0 : 0 }}
-          transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
-          style={{ overflow: 'hidden' }}
-          aria-hidden={collapsed}
-        >
+        <div className="sidebar__workspace" aria-hidden={collapsed}>
           <span className="sidebar__workspace-avatar">{workspaceInitials}</span>
           <span className="sidebar__workspace-text">
             <span className="sidebar__workspace-name">{profile?.name ?? 'Your workspace'}</span>
             <span className="sidebar__workspace-meta">Solo workspace</span>
           </span>
-          <span className="sidebar__plan">Free</span>
-        </motion.div>
+          <span className="sidebar__plan">{hasPaidPlan ? 'Pro' : 'Free'}</span>
+        </div>
       </div>
     </aside>
   )

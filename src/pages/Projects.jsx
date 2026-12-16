@@ -2,8 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   ArrowRight,
+  CheckCircle2,
   FolderClosed,
   ImagePlus,
+  Lock,
   Plus,
   Search,
   Share2,
@@ -14,7 +16,7 @@ import {
 import { GithubIcon } from '../components/GithubIcon.jsx'
 import { useApp } from '../state/store'
 import { useRouter } from '../lib/router'
-import { getAuthToken, githubService } from '../services'
+import { assistantService, getAuthToken, githubService } from '../services'
 import { PROJECT_TONE, projectProgress, taskStats, tasksForProject } from '../lib/derive'
 import {
   Badge,
@@ -174,13 +176,15 @@ export function Projects() {
   const [filter, setFilter] = useState('All')
   const [sort, setSort] = useState('recent')
   const [modalOpen, setModalOpen] = useState(false)
-  const [form, setForm] = useState({ name: '', client: '', category: 'Web app', logo: '', description: '', repo: '', dueDate: '', milestones: [] })
+  const [form, setForm] = useState({ name: '', client: '', category: 'Web app', logo: '', description: '', repo: '', repoSummary: '', dueDate: '', milestones: [] })
   const [milestoneDraft, setMilestoneDraft] = useState('')
   const [error, setError] = useState('')
   const [ghRepos, setGhRepos] = useState([])
   const [ghConnected, setGhConnected] = useState(false)
   const [ghLoading, setGhLoading] = useState(false)
   const [ghConnecting, setGhConnecting] = useState(false)
+  const [analyzingRepo, setAnalyzingRepo] = useState(false)
+  const [repoInsight, setRepoInsight] = useState(null)
   const [creating, setCreating] = useState(false)
   const fileInputRef = useRef(null)
   const logoInputRef = useRef(null)
@@ -192,7 +196,7 @@ export function Projects() {
     if (!status) return
     if (status === 'connected') {
       toast('GitHub connected', 'success', 'Pick a repository to import.')
-      setModalOpen(true)
+      navigate('/projects/new')
     } else if (status === 'error') {
       toast('GitHub connection failed', 'error', (params.get('reason') || 'unknown').replace(/_/g, ' '))
     }
@@ -303,15 +307,67 @@ export function Projects() {
     toast(`Imported ${items.length} milestones from ${file.name}`, 'success')
   }
 
-  const handleAutoGenerate = () => {
+  const analyzeRepoWithAI = async (targetRepo = form.repo) => {
+    const slug = String(targetRepo || '').trim()
+    if (!slug) {
+      toast('Enter or pick a GitHub repo first', 'error')
+      return
+    }
+    if (!getAuthToken()) {
+      toast('Sign in first', 'error', 'AI repo analysis requires a backend session.')
+      return
+    }
+    if (analyzingRepo) return
+    setAnalyzingRepo(true)
+    setError('')
+    try {
+      const res = await assistantService.analyzeRepo(slug)
+      const a = res?.analysis
+      if (a) {
+        setForm((current) => ({
+          ...current,
+          repo: a.repo || current.repo,
+          name: a.name || current.name,
+          category: a.category || current.category,
+          description: a.description || current.description,
+          repoSummary: a.repoSummary || current.repoSummary,
+          milestones: a.milestones?.length ? a.milestones : current.milestones,
+        }))
+        setRepoInsight({
+          repo: a.repo,
+          summary: a.repoSummary || a.description,
+          filesRead: Array.isArray(res.filesRead) ? res.filesRead : [],
+          stack: Array.isArray(res.stack) ? res.stack : [],
+          milestonesCount: a.milestones?.length || 0,
+        })
+        toast(
+          res.hasReadme ? 'Analyzed README & codebase' : 'Analyzed repository structure',
+          'success',
+          `Filled details and ${a.milestones?.length || 0} milestones from ${a.repo}.`,
+        )
+      }
+    } catch (err) {
+      setError(err.message)
+      toast('Could not analyze repo', 'error', err.message)
+    } finally {
+      setAnalyzingRepo(false)
+    }
+  }
+
+  const handleAutoGenerate = async () => {
+    if (form.repo.trim() && getAuthToken()) {
+      await analyzeRepoWithAI(form.repo)
+      return
+    }
     const items = generateMilestones(form.name, form.description, form.category)
     appendMilestones(items)
-    toast('Milestones auto-generated (mock)', 'success')
+    toast('Milestones auto-generated', 'success')
   }
 
   const pickGithubRepo = (item) => {
     const slug = item.fullName || item.repo
     const prettyName = item.name || slug.split('/')[1]?.replace(/[-_]+/g, ' ') || slug
+    setRepoInsight(null)
     setForm((current) => ({
       ...current,
       repo: slug,
@@ -325,6 +381,7 @@ export function Projects() {
   const handleRepoChange = (raw) => {
     const cleaned = raw.trim().replace(/^https?:\/\/(www\.)?github\.com\//i, '').replace(/\.git$/i, '').replace(/\/+$/, '')
     const repoName = cleaned.includes('/') ? cleaned.split('/')[1] : ''
+    setRepoInsight(null)
     setForm((current) => ({
       ...current,
       repo: cleaned,
@@ -367,7 +424,8 @@ export function Projects() {
     setCreating(false)
     if (!project) return
     setModalOpen(false)
-    setForm({ name: '', client: '', category: 'Web app', logo: '', description: '', repo: '', dueDate: '', milestones: [] })
+    setForm({ name: '', client: '', category: 'Web app', logo: '', description: '', repo: '', repoSummary: '', dueDate: '', milestones: [] })
+    setRepoInsight(null)
     setMilestoneDraft('')
     setError('')
     navigate(`/projects/${project.id}`)
@@ -389,19 +447,15 @@ export function Projects() {
           ) : null}
         </div>
         <div className="page-head__actions">
-          <Button
-            variant="primary"
-            icon={Plus}
-            onClick={() => {
-              if (freeLimitReached) {
-                toast('Free plan limit', 'error', 'You can add only 1 project for free. Pay to add more.')
-                return
-              }
-              setModalOpen(true)
-            }}
-          >
-            New project
-          </Button>
+          {freeLimitReached ? (
+            <Button variant="primary" icon={Lock} onClick={() => navigate('/upgrade')}>
+              Upgrade to add more (₱99)
+            </Button>
+          ) : (
+            <Button variant="primary" icon={Plus} onClick={() => navigate('/projects/new')}>
+              New project
+            </Button>
+          )}
         </div>
       </header>
 
@@ -454,7 +508,7 @@ export function Projects() {
             icon={FolderClosed}
             title={projects.length===0 ? "No projects yet" : "No projects match those filters"}
             description={projects.length===0 ? "Create your first project to add tasks, updates and sharing." : "Try a different search term or clear the status filter."}
-            action={projects.length===0 ? (<Button variant="primary" onClick={() => setModalOpen(true)}>Create project</Button>) : (<Button variant="secondary" onClick={() => { setQuery(''); setFilter('All') }}>Clear filters</Button>)}
+            action={projects.length===0 ? (<Button variant="primary" onClick={() => navigate('/projects/new')}>Create project</Button>) : (<Button variant="secondary" onClick={() => { setQuery(''); setFilter('All') }}>Clear filters</Button>)}
           />
         ) : (
           <motion.div className="project-grid" layout key="grid">
@@ -550,7 +604,41 @@ export function Projects() {
                   {ghConnecting ? 'Redirecting to GitHub…' : ghLoading ? 'Checking GitHub…' : 'Connect GitHub to browse your repos'}
                 </button>
               )}
+              <button
+                type="button"
+                className="milestone-tool"
+                onClick={() => analyzeRepoWithAI()}
+                disabled={analyzingRepo || !form.repo.trim()}
+                title="Reads README.md, package.json, and folder structure with Groq AI"
+              >
+                {repoInsight ? <CheckCircle2 size={12} aria-hidden="true" /> : <Sparkles size={12} aria-hidden="true" />}
+                {analyzingRepo ? 'Reading README & code…' : repoInsight ? 'Analyzed · Re-analyze' : 'Analyze README & code with AI'}
+              </button>
             </div>
+            {repoInsight ? (
+              <div className="repo-insight" role="status">
+                <div className="repo-insight__head">
+                  <CheckCircle2 size={14} aria-hidden="true" />
+                  <strong>AI understands {repoInsight.repo}</strong>
+                  {repoInsight.milestonesCount > 0 ? (
+                    <Badge tone="green">{repoInsight.milestonesCount} milestones drafted</Badge>
+                  ) : null}
+                </div>
+                {repoInsight.summary ? <p className="repo-insight__summary">{repoInsight.summary}</p> : null}
+                <div className="repo-insight__meta">
+                  {repoInsight.filesRead.length > 0 ? (
+                    <span>Read: <b>{repoInsight.filesRead.join(', ')}</b></span>
+                  ) : null}
+                  {repoInsight.stack.length > 0 ? (
+                    <span className="repo-insight__stack">
+                      {repoInsight.stack.map((tech) => (
+                        <span key={tech} className="tag tag--muted">{tech}</span>
+                      ))}
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
           </Field>
           <div className="form-grid">
             <Field label="Project name" htmlFor="project-name" required>

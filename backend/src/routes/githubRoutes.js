@@ -6,7 +6,7 @@ import {
   listRepos,
   oauthCallback,
 } from '../controllers/githubController.js';
-import { requireAuth } from '../middleware/auth.js';
+import { requireAuth, requirePaidPlan } from '../middleware/auth.js';
 
 const router = Router();
 
@@ -15,6 +15,6 @@ router.use(requireAuth);
 router.get('/connect-url', getConnectUrl);
 router.delete('/disconnect', disconnect);
 router.get('/repos', listRepos);
-router.get('/activity', getActivity);
+router.get('/activity', requirePaidPlan, getActivity);
 
 export default router;

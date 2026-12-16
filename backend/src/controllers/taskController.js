@@ -2,19 +2,39 @@ import { AppError } from '../utils/AppError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { Project } from '../models/Project.js';
 import { Task } from '../models/Task.js';
+import { Message } from '../models/Message.js';
+import { emitToProject } from '../utils/socket.js';
 
-async function getOwnedProject(projectId, userId) {
+async function getAccessibleProject(projectId, userId) {
   const project = await Project.findById(projectId);
-  if (!project || project.owner.toString() !== userId.toString()) {
+  const uid = userId.toString();
+  const allowed =
+    project &&
+    (project.owner.toString() === uid ||
+      (Array.isArray(project.collaborators) && project.collaborators.some((c) => c.toString() === uid)));
+  if (!allowed) {
     throw new AppError('Project not found.', 404);
   }
   return project;
 }
 
+async function accessibleProjectIds(userId) {
+  const projects = await Project.find({
+    $or: [{ owner: userId }, { collaborators: userId }],
+  }).select('_id').lean();
+  return projects.map((p) => p._id);
+}
+
 export const listTasks = asyncHandler(async (req, res) => {
   const { projectId } = req.query;
-  const filter = { owner: req.user._id };
-  if (projectId) filter.project = projectId;
+  const allowedIds = await accessibleProjectIds(req.user._id);
+  const filter = { project: { $in: allowedIds } };
+  if (projectId) {
+    if (!allowedIds.some((id) => id.toString() === String(projectId))) {
+      return res.json({ tasks: [] });
+    }
+    filter.project = projectId;
+  }
   const tasks = await Task.find(filter).sort({ createdAt: -1 });
   res.json({ tasks });
 });
@@ -23,7 +43,7 @@ export const createTask = asyncHandler(async (req, res) => {
   const { projectId, milestoneId, title, description, status, priority, dueDate } = req.body;
   if (!projectId || !title) throw new AppError('Project and task title are required.', 400);
 
-  await getOwnedProject(projectId, req.user._id);
+  await getAccessibleProject(projectId, req.user._id);
 
   const task = await Task.create({
     project: projectId,
@@ -36,6 +56,7 @@ export const createTask = asyncHandler(async (req, res) => {
     dueDate: dueDate || null,
   });
 
+  emitToProject(projectId, 'project:tasks', { action: 'upsert', projectId: String(projectId), tasks: [task] });
   res.status(201).json({ task });
 });
 
@@ -45,7 +66,7 @@ export const createManyTasks = asyncHandler(async (req, res) => {
     throw new AppError('Project and task titles are required.', 400);
   }
 
-  await getOwnedProject(projectId, req.user._id);
+  await getAccessibleProject(projectId, req.user._id);
 
   const docs = titles
     .map((t) => String(t || '').trim())
@@ -60,25 +81,47 @@ export const createManyTasks = asyncHandler(async (req, res) => {
     }));
 
   const tasks = await Task.insertMany(docs);
+  emitToProject(projectId, 'project:tasks', { action: 'upsert', projectId: String(projectId), tasks });
   res.status(201).json({ tasks });
 });
 
 export const updateTask = asyncHandler(async (req, res) => {
-  const task = await Task.findOne({ _id: req.params.id, owner: req.user._id });
+  const allowedIds = await accessibleProjectIds(req.user._id);
+  const task = await Task.findOne({ _id: req.params.id, project: { $in: allowedIds } });
   if (!task) throw new AppError('Task not found.', 404);
 
+  const prevStatus = task.status;
   const fields = ['title', 'description', 'status', 'priority', 'dueDate', 'milestoneId'];
   for (const field of fields) {
     if (req.body[field] !== undefined) task[field] = req.body[field];
   }
 
   await task.save();
+  emitToProject(task.project, 'project:tasks', { action: 'upsert', projectId: task.project.toString(), tasks: [task] });
+
+  if (task.status !== prevStatus) {
+    const chatMsg = await Message.create({
+      project: task.project,
+      senderRole: 'developer',
+      senderName: req.user.name || 'Developer',
+      text: `Updated task "${task.title}" status: ${prevStatus} → ${task.status}`,
+    });
+    emitToProject(task.project, 'project:message', {
+      projectId: task.project.toString(),
+      message: chatMsg,
+    });
+  }
+
   res.json({ task });
 });
 
 export const deleteTask = asyncHandler(async (req, res) => {
-  const task = await Task.findOne({ _id: req.params.id, owner: req.user._id });
+  const allowedIds = await accessibleProjectIds(req.user._id);
+  const task = await Task.findOne({ _id: req.params.id, project: { $in: allowedIds } });
   if (!task) throw new AppError('Task not found.', 404);
+  const projectId = task.project.toString();
+  const taskId = task._id.toString();
   await task.deleteOne();
+  emitToProject(projectId, 'project:tasks', { action: 'delete', projectId, taskId });
   res.json({ message: 'Task deleted.' });
 });

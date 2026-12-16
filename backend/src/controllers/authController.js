@@ -1,8 +1,11 @@
 import crypto from 'node:crypto';
+import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { AppError } from '../utils/AppError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { signToken } from '../utils/token.js';
+import { encryptSecret } from '../utils/secret.js';
+import { getMailProviderStatus, sendTestNotificationEmail } from '../utils/mailer.js';
 import { User } from '../models/User.js';
 
 function safeUser(user) {
@@ -52,7 +55,117 @@ export const login = asyncHandler(async (req, res) => {
 });
 
 export const me = asyncHandler(async (req, res) => {
-  res.json({ user: safeUser(req.user) });
+  res.json({ user: safeUser(req.user), mail: getMailProviderStatus() });
+});
+
+export const updateNotifications = asyncHandler(async (req, res) => {
+  const enabled = Boolean(req.body.emailNotifications);
+  const user = await User.findByIdAndUpdate(
+    req.user._id,
+    { emailNotifications: enabled },
+    { new: true },
+  );
+  res.json({ user: safeUser(user) });
+});
+
+export const setUsername = asyncHandler(async (req, res) => {
+  const raw = String(req.body.username || '').trim().replace(/^@+/, '').toLowerCase();
+  if (!/^[a-z0-9._-]{3,24}$/.test(raw)) {
+    throw new AppError('Username must be 3–24 characters using letters, numbers, dots, underscores, or hyphens.', 400);
+  }
+  const taken = await User.findOne({ username: raw, _id: { $ne: req.user._id } });
+  if (taken) {
+    throw new AppError(`@${raw} is already taken. Try another username.`, 409);
+  }
+  const user = await User.findByIdAndUpdate(
+    req.user._id,
+    { username: raw },
+    { new: true },
+  );
+  res.json({ user: safeUser(user) });
+});
+
+export const setPasscode = asyncHandler(async (req, res) => {
+  const pin = String(req.body.passcode || '').trim();
+  if (!/^\d{4,6}$/.test(pin)) {
+    throw new AppError('Passcode must be 4 to 6 digits (numbers only).', 400);
+  }
+  const hash = await bcrypt.hash(pin, 10);
+  const user = await User.findByIdAndUpdate(
+    req.user._id,
+    { passcodeHash: hash, passcodeEnabled: true },
+    { new: true },
+  );
+  res.json({ user: safeUser(user) });
+});
+
+export const verifyPasscode = asyncHandler(async (req, res) => {
+  const pin = String(req.body.passcode || '').trim();
+  if (!/^\d{4,6}$/.test(pin)) {
+    throw new AppError('Enter your 4 to 6 digit passcode.', 400);
+  }
+  const user = await User.findById(req.user._id).select('+passcodeHash');
+  if (!user || !user.passcodeEnabled || !user.passcodeHash) {
+    return res.json({ ok: true });
+  }
+  const ok = await bcrypt.compare(pin, user.passcodeHash);
+  if (!ok) {
+    throw new AppError('Incorrect passcode. Please try again.', 401);
+  }
+  res.json({ ok: true });
+});
+
+export const removePasscode = asyncHandler(async (req, res) => {
+  const pin = String(req.body.passcode || '').trim();
+  const userWithHash = await User.findById(req.user._id).select('+passcodeHash');
+  if (userWithHash?.passcodeEnabled && userWithHash.passcodeHash) {
+    if (!pin) throw new AppError('Enter your current passcode to remove it.', 400);
+    const ok = await bcrypt.compare(pin, userWithHash.passcodeHash);
+    if (!ok) throw new AppError('Incorrect current passcode.', 401);
+  }
+  const user = await User.findByIdAndUpdate(
+    req.user._id,
+    { passcodeHash: '', passcodeEnabled: false },
+    { new: true },
+  );
+  res.json({ user: safeUser(user) });
+});
+
+export const sendTestEmail = asyncHandler(async (req, res) => {
+  const status = getMailProviderStatus();
+  if (!status.configured) {
+    throw new AppError(
+      'Email provider is not configured yet. Add SMTP_USER & SMTP_PASS (Gmail App Password) or RESEND_API_KEY in backend/.env.',
+      503,
+    );
+  }
+  const result = await sendTestNotificationEmail({
+    to: req.user.email,
+    name: req.user.name,
+  });
+  res.json({ ok: true, to: req.user.email, provider: result.provider });
+});
+
+export const setGroqKey = asyncHandler(async (req, res) => {
+  const key = String(req.body.apiKey || '').trim();
+  if (!key || !key.startsWith('gsk_') || key.length < 20) {
+    throw new AppError('Enter a valid Groq API key (starts with gsk_).', 400);
+  }
+  const user = await User.findByIdAndUpdate(
+    req.user._id,
+    { groqApiKey: encryptSecret(key), groqKeyConfigured: true },
+    { new: true },
+  );
+  res.json({ user: safeUser(user) });
+});
+
+export const removeGroqKey = asyncHandler(async (req, res) => {
+  const user = await User.findByIdAndUpdate(
+    req.user._id,
+    { groqApiKey: '', groqKeyConfigured: false },
+    { new: true },
+  );
+  res.json({ user: safeUser(user) });
 });
 
 function getGoogleCallbackUrl() {

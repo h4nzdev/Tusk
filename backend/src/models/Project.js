@@ -11,8 +11,10 @@ const milestoneSchema = new mongoose.Schema(
 const projectSchema = new mongoose.Schema(
   {
     owner: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    collaborators: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User', index: true }],
     name: { type: String, required: true, trim: true },
     clientName: { type: String, default: '', trim: true },
+    clientEmail: { type: String, default: '', lowercase: true, trim: true },
     description: { type: String, default: '', trim: true },
     status: {
       type: String,
@@ -20,9 +22,13 @@ const projectSchema = new mongoose.Schema(
       default: 'Planning',
     },
     repoUrl: { type: String, default: '', trim: true },
+    repoSummary: { type: String, default: '', trim: true },
     milestones: [milestoneSchema],
     shareToken: { type: String, default: '', index: true },
     shareEnabled: { type: Boolean, default: false },
+    shareViewOnly: { type: Boolean, default: true },
+    sharePasscodeEnabled: { type: Boolean, default: false },
+    sharePasscode: { type: String, default: '', select: false },
   },
   { timestamps: true },
 );

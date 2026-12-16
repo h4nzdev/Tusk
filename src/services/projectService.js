@@ -46,4 +46,17 @@ export const projectService = {
       body: { milestoneIds },
     })
   },
+
+  inviteCollaborator(projectId, identifier) {
+    return apiRequest(`/projects/${projectId}/collaborators`, {
+      method: 'POST',
+      body: { identifier },
+    })
+  },
+
+  removeCollaborator(projectId, userId) {
+    return apiRequest(`/projects/${projectId}/collaborators/${userId}`, {
+      method: 'DELETE',
+    })
+  },
 }

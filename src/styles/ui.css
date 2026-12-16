@@ -1687,3 +1687,85 @@
   cursor: pointer; transition: border-color 0.15s, color 0.15s, background-color 0.15s;
 }
 .task-ai__sample:hover { border-color: var(--blue); color: var(--blue); background: var(--blue-soft); }
+
+/* ---------------- Passcode / PIN Pad ---------------- */
+.pinpad {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 4px 0 2px;
+}
+.pinpad__dots {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 12px 18px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.pinpad__dots.is-error {
+  border-color: rgba(220, 38, 38, 0.5);
+  background: rgba(239, 68, 68, 0.06);
+}
+.pinpad__dot {
+  width: 15px;
+  height: 15px;
+  border-radius: 999px;
+  border: 2px solid var(--separator-strong);
+  background: transparent;
+  transition: transform 140ms var(--ease-out), background-color 140ms var(--ease-out), border-color 140ms var(--ease-out);
+}
+.pinpad__dot.is-next {
+  border-color: var(--blue);
+}
+.pinpad__dot.is-filled {
+  border-color: var(--blue);
+  background: var(--blue);
+  transform: scale(1.12);
+}
+.pinpad__msg {
+  margin: 0;
+  text-align: center;
+}
+.pinpad__keys {
+  display: grid;
+  grid-template-columns: repeat(3, 68px);
+  gap: 10px;
+}
+.pinpad__key {
+  height: 52px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 650;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  box-shadow: var(--shadow-xs);
+  transition: background-color 120ms ease, border-color 120ms ease, transform 90ms ease;
+}
+.pinpad__key:hover:not(:disabled) {
+  background: var(--surface-2);
+  border-color: var(--blue);
+}
+.pinpad__key:active:not(:disabled) {
+  transform: scale(0.95);
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+.pinpad__key:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.pinpad__key--fn {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: var(--surface-2);
+}

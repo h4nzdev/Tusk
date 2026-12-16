@@ -10,8 +10,8 @@ export const githubService = {
     return apiRequest('/github/disconnect', { method: 'DELETE' })
   },
 
-  listRepos() {
-    return apiRequest('/github/repos')
+  listRepos(page = 1) {
+    return apiRequest(`/github/repos?page=${encodeURIComponent(page)}`)
   },
 
   getActivity(projectId) {

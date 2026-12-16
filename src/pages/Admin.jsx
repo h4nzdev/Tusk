@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Bug,
+  Clock,
   CreditCard,
   Download,
   LayoutGrid,
@@ -13,8 +14,9 @@ import {
 } from 'lucide-react'
 import { useApp } from '../state/store'
 import { useRouter } from '../lib/router'
-import { Badge, Button, DemoTag, Field, Select } from '../components/ui'
+import { Badge, Button, ConfirmModal, DemoTag, Field, Select, Switch } from '../components/ui'
 import { Brand } from '../components/Sidebar'
+import { adminService, getAdminToken, setAdminToken } from '../services/adminService'
 import '../styles/admin.css'
 
 const ADMIN_SESSION_KEY = 'tusk-admin-session'
@@ -60,18 +62,35 @@ function AdminLogin({ onLogin }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
   const { navigate } = useRouter()
 
-  const submit = (event) => {
+  const submit = async (event) => {
     event.preventDefault()
     const cleanEmail = email.trim().toLowerCase()
-    if (cleanEmail !== ADMIN_EMAIL || password !== ADMIN_PASSWORD) {
-      setError('Wrong admin email or password.')
+    if (!cleanEmail || !password) {
+      setError('Enter admin email and password.')
       return
     }
-    const session = { email: ADMIN_EMAIL, signedInAt: new Date().toISOString() }
-    try { localStorage.setItem(ADMIN_SESSION_KEY, JSON.stringify(session)) } catch { /* ignore */ }
-    onLogin(session)
+    setBusy(true)
+    setError('')
+    try {
+      const res = await adminService.login({ email: cleanEmail, password })
+      setAdminToken(res.token)
+      const session = {
+        id: res.admin?.id || '',
+        email: res.admin?.email || cleanEmail,
+        name: res.admin?.name || 'Tusk Admin',
+        signedInAt: new Date().toISOString(),
+        live: true,
+      }
+      try { localStorage.setItem(ADMIN_SESSION_KEY, JSON.stringify(session)) } catch { /* ignore */ }
+      onLogin(session)
+    } catch (err) {
+      setError(err.message || 'Wrong admin email or password.')
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
@@ -85,10 +104,10 @@ function AdminLogin({ onLogin }) {
         </div>
         <p className="eyebrow">Admin only</p>
         <h1 className="admin-login__title">Admin sign in</h1>
-        <p className="page-head__desc">This area is for the developer. It is separate from the normal user account.</p>
+        <p className="page-head__desc">Manage live MongoDB users, plans, and bug reports.</p>
         <div className="admin-banner" role="note">
           <ShieldCheck size={17} aria-hidden="true" />
-          <p><strong>Demo admin account:</strong> {ADMIN_EMAIL} / {ADMIN_PASSWORD}</p>
+          <p><strong>Dev admin account:</strong> {ADMIN_EMAIL} / {ADMIN_PASSWORD}</p>
         </div>
         <form className="form" onSubmit={submit}>
           <Field label="Admin email" htmlFor="admin-email" required>
@@ -98,7 +117,7 @@ function AdminLogin({ onLogin }) {
             <input id="admin-password" className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Password" />
           </Field>
           {error ? <p className="admin-login__error" role="alert">{error}</p> : null}
-          <Button variant="primary" type="submit">Sign in to Admin</Button>
+          <Button variant="primary" type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in to Admin'}</Button>
         </form>
         <button type="button" className="admin-login__back" onClick={() => navigate('/welcome')}>Back to Tusk</button>
       </div>
@@ -206,7 +225,117 @@ function TxRows({ list, emptyText, onStatus, onDelete }) {
   )
 }
 
-function OverviewPage({ paid, other, bugs, users, revenue, openBugs, navigate, adminLog = [] }) {
+function toDateTimeLocal(iso) {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return '2026-12-31T23:59'
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+function LaunchConfigCard({ toast }) {
+  const [launchDate, setLaunchDate] = useState('2026-12-31T23:59')
+  const [launchLabel, setLaunchLabel] = useState('Public launch')
+  const [launchEnabled, setLaunchEnabled] = useState(true)
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    adminService
+      .getLaunchConfig()
+      .then((res) => {
+        if (cancelled || !res) return
+        if (res.launchDate) setLaunchDate(toDateTimeLocal(res.launchDate))
+        if (res.launchLabel) setLaunchLabel(res.launchLabel)
+        setLaunchEnabled(res.launchEnabled !== false)
+      })
+      .catch(() => { /* keep defaults */ })
+    return () => { cancelled = true }
+  }, [])
+
+  const save = async (event) => {
+    event.preventDefault()
+    const parsed = new Date(launchDate)
+    if (Number.isNaN(parsed.getTime())) {
+      toast('Invalid date', 'error', 'Pick a valid launch date and time.')
+      return
+    }
+    setBusy(true)
+    try {
+      await adminService.updateLaunchConfig({
+        launchDate: parsed.toISOString(),
+        launchLabel: launchLabel.trim() || 'Public launch',
+        launchEnabled,
+      })
+      toast('Launch countdown updated', 'success', 'Landing page timer now uses the new launch date.')
+    } catch (err) {
+      toast('Could not save launch config', 'error', err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section className="card admin-card">
+      <div className="admin-card__head">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <Clock size={16} aria-hidden="true" />
+          <h2 className="card__title" style={{ margin: 0 }}>Landing page launch countdown</h2>
+        </div>
+        <Badge tone={launchEnabled ? 'green' : 'gray'} dot>
+          {launchEnabled ? 'Visible on landing' : 'Hidden'}
+        </Badge>
+      </div>
+      <form className="form" style={{ padding: '0 18px 18px' }} onSubmit={save}>
+        <Switch
+          checked={launchEnabled}
+          onChange={setLaunchEnabled}
+          label="Show launch countdown on landing page"
+          description="Turn off to hide the countdown banner after launch."
+        />
+        <div className="form-grid">
+          <Field label="Launch label" htmlFor="admin-launch-label">
+            <input
+              id="admin-launch-label"
+              className="input"
+              value={launchLabel}
+              onChange={(e) => setLaunchLabel(e.target.value)}
+              placeholder="Public launch"
+              maxLength={60}
+            />
+          </Field>
+          <Field label="Launch date & time" htmlFor="admin-launch-date">
+            <input
+              id="admin-launch-date"
+              type="datetime-local"
+              className="input"
+              value={launchDate}
+              onChange={(e) => setLaunchDate(e.target.value)}
+            />
+          </Field>
+        </div>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <Button variant="primary" size="sm" type="submit" disabled={busy}>
+            {busy ? 'Saving…' : 'Save launch timer'}
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            type="button"
+            onClick={() => {
+              setLaunchDate('2026-12-31T23:59')
+              setLaunchLabel('Public launch')
+              setLaunchEnabled(true)
+            }}
+          >
+            Reset to Dec 31, 2026
+          </Button>
+        </div>
+      </form>
+    </section>
+  )
+}
+
+function OverviewPage({ paid, other, bugs, users, revenue, openBugs, navigate, adminLog = [], toast }) {
   const recentTx = [...paid, ...other].sort(byNewest('purchasedAt')).slice(0, 5)
   const recentBugs = [...bugs].sort(byNewest('createdAt')).slice(0, 5)
   return (
@@ -222,8 +351,9 @@ function OverviewPage({ paid, other, bugs, users, revenue, openBugs, navigate, a
         <Stat icon={CreditCard} tone="green" value={paid.length} label="Paid transactions" note={`${peso(revenue)} received`} />
         <Stat icon={CreditCard} tone="orange" value={other.length} label="Other transactions" note="Pending or refunded" />
         <Stat icon={Bug} tone="purple" value={openBugs.length} label="Open bug reports" note={`${bugs.length} reports in total`} />
-        <Stat icon={Users} tone="blue" value={users.length} label="Registered users" note="On this device" />
+        <Stat icon={Users} tone="blue" value={users.length} label="Registered users" note="Stored in MongoDB" />
       </div>
+      <LaunchConfigCard toast={toast} />
       <div className="admin-split">
         <section className="card card--flush admin-card">
           <div className="admin-card__head">
@@ -547,17 +677,19 @@ function PaymentsPage() {
   )
 }
 
-function UsersPage({ users, purchases, onDelete, onMarkPaid }) {
+function UsersPage({ users, purchases, currentAdminId, onDelete, onTogglePlan }) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('all')
   const paidEmails = new Set(purchases.filter((p) => p.status === 'paid').map((p) => String(p.email || '').toLowerCase()))
   const term = query.trim().toLowerCase()
+  const isUserPaid = (a) => a.plan === 'paid' || paidEmails.has(String(a.email || '').toLowerCase())
+  const paidCount = users.filter(isUserPaid).length
   const list = [...users].sort(byNewest('createdAt')).filter((a) => {
-    const isBuyer = paidEmails.has(String(a.email || '').toLowerCase())
+    const isBuyer = isUserPaid(a)
     if (filter === 'buyers' && !isBuyer) return false
     if (filter === 'free' && isBuyer) return false
     if (!term) return true
-    return `${a.profile?.name || ''} ${a.email || ''} ${a.profile?.role || ''} ${a.profile?.location || ''}`.toLowerCase().includes(term)
+    return `${a.name || a.profile?.name || ''} ${a.username || ''} ${a.email || ''} ${a.role || a.profile?.role || ''}`.toLowerCase().includes(term)
   })
   return (
     <>
@@ -565,42 +697,64 @@ function UsersPage({ users, purchases, onDelete, onMarkPaid }) {
         <div className="page-head__text">
           <p className="eyebrow">Admin</p>
           <h1 className="page-title">Users</h1>
-          <p className="page-head__desc">See who registered and who bought the app.</p>
+          <p className="page-head__desc">Manage live MongoDB accounts, plans, and delete test users.</p>
         </div>
       </header>
       <div className="stat-grid">
-        <Stat icon={Users} tone="blue" value={users.length} label="All users" note="Registered on this device" />
-        <Stat icon={CreditCard} tone="green" value={paidEmails.size} label="Buyers" note="Paid users" />
-        <Stat icon={Users} tone="orange" value={Math.max(users.length - paidEmails.size, 0)} label="Free users" note="Not paid yet" />
+        <Stat icon={Users} tone="blue" value={users.length} label="All users" note="Stored in MongoDB" />
+        <Stat icon={CreditCard} tone="green" value={paidCount} label="Pro users" note="Paid plan" />
+        <Stat icon={Users} tone="orange" value={Math.max(users.length - paidCount, 0)} label="Free users" note="Not paid yet" />
       </div>
       <section className="card card--flush">
         <div className="admin-toolbar">
-          <span className="admin-search"><Search size={15} aria-hidden="true" /><input className="input" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search name, email, role…" aria-label="Search users" /></span>
-          <Select id="user-filter" value={filter} onChange={setFilter} options={[{ value: 'all', label: 'All users' }, { value: 'buyers', label: 'Buyers' }, { value: 'free', label: 'Free users' }]} />
+          <span className="admin-search"><Search size={15} aria-hidden="true" /><input className="input" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search name, @username, email, role…" aria-label="Search users" /></span>
+          <Select id="user-filter" value={filter} onChange={setFilter} options={[{ value: 'all', label: 'All users' }, { value: 'buyers', label: 'Pro users' }, { value: 'free', label: 'Free users' }]} />
         </div>
       </section>
       <section className="card card--flush admin-card">
         <div className="admin-card__head"><h2 className="card__title">Registered users</h2><Badge tone="gray">{list.length} shown</Badge></div>
         <div className="admin-table-wrap">
           <table className="admin-table">
-            <thead><tr><th>User</th><th>Email</th><th>Role</th><th>Location</th><th>Joined</th><th>Plan</th><th><span className="sr-only">Actions</span></th></tr></thead>
+            <thead><tr><th>User</th><th>Email</th><th>Role</th><th>Projects</th><th>Joined</th><th>Plan</th><th><span className="sr-only">Actions</span></th></tr></thead>
             <tbody>
               {list.length === 0 ? <tr><td colSpan="7"><p className="muted admin-empty">No users match.</p></td></tr> : list.map((account) => {
-                const isBuyer = paidEmails.has(String(account.email || '').toLowerCase())
+                const isBuyer = isUserPaid(account)
+                const displayName = account.name || account.profile?.name || '—'
+                const isSelf = Boolean(currentAdminId && account.id === currentAdminId)
                 return (
-                  <tr key={account.email}>
-                    <td><span className="admin-user"><span className="avatar avatar--blue" aria-hidden="true">{initials(account.profile?.name || account.email)}</span><span><b>{account.profile?.name || '—'}</b>{account.demo ? <Badge tone="purple">Demo</Badge> : null}</span></span></td>
+                  <tr key={account.id || account.email}>
+                    <td>
+                      <span className="admin-user">
+                        <span className="avatar avatar--blue" aria-hidden="true">{initials(displayName !== '—' ? displayName : account.email)}</span>
+                        <span>
+                          <b>{displayName}</b>
+                          {account.username ? <span className="admin-sub mono">@{account.username}</span> : null}
+                        </span>
+                      </span>
+                    </td>
                     <td className="admin-mono">{account.email}</td>
-                    <td>{account.profile?.role || '—'}</td>
-                    <td>{account.profile?.location || '—'}</td>
+                    <td><Badge tone={account.role === 'admin' ? 'blue' : 'gray'}>{account.role || account.profile?.role || 'developer'}</Badge></td>
+                    <td className="tabular">{account.projectCount ?? 0}</td>
                     <td>{fmtDate(account.createdAt)}</td>
                     <td>
                       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                         {isBuyer ? <Badge tone="green" dot>Tusk Complete</Badge> : <Badge tone="gray">Free</Badge>}
-                        {!isBuyer ? <button type="button" className="admin-link-btn" onClick={() => onMarkPaid(account.email)}>Mark paid</button> : null}
+                        {!isSelf ? (
+                          <button type="button" className="admin-link-btn" onClick={() => onTogglePlan(account, isBuyer ? 'free' : 'paid')}>
+                            {isBuyer ? 'Set free' : 'Mark paid'}
+                          </button>
+                        ) : null}
                       </div>
                     </td>
-                    <td><button type="button" className="icon-btn admin-delete" onClick={() => onDelete(account)} aria-label={`Remove ${account.email}`} title="Remove user"><Trash2 size={15} aria-hidden="true" /></button></td>
+                    <td>
+                      {!isSelf ? (
+                        <button type="button" className="icon-btn admin-delete" onClick={() => onDelete(account)} aria-label={`Delete ${account.email}`} title="Delete user">
+                          <Trash2 size={15} aria-hidden="true" />
+                        </button>
+                      ) : (
+                        <span className="muted" style={{ fontSize: 11.5 }}>You</span>
+                      )}
+                    </td>
                   </tr>
                 )
               })}
@@ -629,10 +783,58 @@ export function Admin() {
     toast,
   } = useApp()
   const { path, segments, navigate } = useRouter()
-  const [adminSession, setAdminSession] = useState(() => readAdminSession())
+  const [adminSession, setAdminSession] = useState(() => (getAdminToken() ? readAdminSession() : null))
+  const [liveUsers, setLiveUsers] = useState([])
+  const [livePurchases, setLivePurchases] = useState([])
+  const [loadingLive, setLoadingLive] = useState(false)
+  const [userToDelete, setUserToDelete] = useState(null)
+  const [deletingUser, setDeletingUser] = useState(false)
 
-  const paid = allPurchases.filter((p) => p.status === 'paid')
-  const other = allPurchases.filter((p) => p.status !== 'paid')
+  const loadLiveAdminData = useCallback(async () => {
+    if (!getAdminToken()) return
+    setLoadingLive(true)
+    try {
+      const [uRes, pRes] = await Promise.all([
+        adminService.listUsers(),
+        adminService.listPurchases().catch(() => ({ purchases: [] })),
+      ])
+      setLiveUsers(Array.isArray(uRes?.users) ? uRes.users : [])
+      setLivePurchases(
+        (Array.isArray(pRes?.purchases) ? pRes.purchases : []).map((p) => ({
+          id: p._id || p.id,
+          email: p.user?.email || '',
+          name: p.user?.name || 'User',
+          plan: 'Tusk Complete',
+          amount: p.amount || 99,
+          currency: p.currency || 'PHP',
+          status: p.status || 'pending',
+          method: p.method || 'Xendit',
+          purchasedAt: p.createdAt,
+        })),
+      )
+    } catch (err) {
+      if (err.status === 401 || err.status === 403) {
+        setAdminToken('')
+        try { localStorage.removeItem(ADMIN_SESSION_KEY) } catch { /* ignore */ }
+        setAdminSession(null)
+      } else {
+        toast('Could not load admin data', 'error', err.message)
+      }
+    } finally {
+      setLoadingLive(false)
+    }
+  }, [toast])
+
+  useEffect(() => {
+    if (adminSession?.email && getAdminToken()) {
+      loadLiveAdminData()
+    }
+  }, [adminSession?.email, loadLiveAdminData])
+
+  const usersList = liveUsers.length > 0 || adminSession?.live ? liveUsers : allAccounts
+  const purchasesList = livePurchases.length > 0 || adminSession?.live ? livePurchases : allPurchases
+  const paid = purchasesList.filter((p) => p.status === 'paid')
+  const other = purchasesList.filter((p) => p.status !== 'paid')
   const revenue = paid.reduce((sum, p) => sum + Number(p.amount || 0), 0)
   const openBugs = allBugReports.filter((b) => b.status === 'open' || b.status === 'in review')
 
@@ -648,43 +850,76 @@ export function Admin() {
   }
 
   const logoutAdmin = () => {
+    setAdminToken('')
     try { localStorage.removeItem(ADMIN_SESSION_KEY) } catch { /* ignore */ }
     setAdminSession(null)
   }
 
-  const removeUser = (account) => {
-    const label = account.profile?.name || account.email
-    if (window.confirm(`Remove ${label} (${account.email})? This deletes the local demo account record.`)) {
-      const result = deleteUserAccount(account.email)
-      if (result?.error) toast(result.error, 'error')
+  const confirmDeleteUser = async () => {
+    if (!userToDelete || deletingUser) return
+    setDeletingUser(true)
+    try {
+      if (userToDelete.id && getAdminToken()) {
+        await adminService.deleteUser(userToDelete.id)
+        setLiveUsers((current) => current.filter((u) => u.id !== userToDelete.id))
+        toast('User deleted', 'success', `${userToDelete.email} and their workspace data were removed.`)
+      } else {
+        const result = deleteUserAccount(userToDelete.email)
+        if (result?.error) toast(result.error, 'error')
+      }
+      setUserToDelete(null)
+    } catch (err) {
+      toast('Could not delete user', 'error', err.message)
+    } finally {
+      setDeletingUser(false)
     }
   }
-  const handleMarkPaid = (email) => {
-    if (!window.confirm(`Mark ${email} as paid? This creates a paid demo record.`)) return
-    const result = markUserPaid(email)
+
+  const handleTogglePlan = async (account, nextPlan) => {
+    if (account.id && getAdminToken()) {
+      try {
+        const res = await adminService.setUserPlan(account.id, nextPlan)
+        if (res?.user) {
+          setLiveUsers((current) => current.map((u) => (u.id === account.id ? { ...u, plan: res.user.plan } : u)))
+        }
+        toast('Plan updated', 'success', `${account.email} is now on ${nextPlan === 'paid' ? 'Tusk Complete' : 'Free'}.`)
+      } catch (err) {
+        toast('Could not update plan', 'error', err.message)
+      }
+      return
+    }
+    const result = markUserPaid(account.email)
     if (result?.error) toast(result.error, 'error')
   }
   const removePurchase = (purchase) => { if (window.confirm(`Remove this transaction for ${purchase.email}?`)) deletePurchase(purchase.id) }
   const removeBug = (bug) => { if (window.confirm('Remove this bug report?')) deleteBugReport(bug.id) }
 
   if (!adminSession?.email) {
-    return <AdminLogin onLogin={(session) => { refreshAdminData(); setAdminSession(session) }} />
+    return <AdminLogin onLogin={(session) => { setAdminSession(session); refreshAdminData() }} />
   }
 
   const section = segments[1] || ''
   let page = null
   if (!section) {
-    page = <OverviewPage paid={paid} other={other} bugs={allBugReports} users={allAccounts} revenue={revenue} openBugs={openBugs} navigate={navigate} adminLog={adminLog} />
+    page = <OverviewPage paid={paid} other={other} bugs={allBugReports} users={usersList} revenue={revenue} openBugs={openBugs} navigate={navigate} adminLog={adminLog} toast={toast} />
   } else if (section === 'transactions') {
     page = <TransactionsPage paid={paid} other={other} onStatus={setPurchaseStatus} onDelete={removePurchase} onExport={exportCsv} />
   } else if (section === 'bugs') {
     page = <BugsPage bugs={allBugReports} onStatus={setBugReportStatus} onDelete={removeBug} onUpdate={updateBugReport} />
   } else if (section === 'users') {
-    page = <UsersPage users={allAccounts} purchases={allPurchases} onDelete={removeUser} onMarkPaid={handleMarkPaid} />
+    page = (
+      <UsersPage
+        users={usersList}
+        purchases={purchasesList}
+        currentAdminId={adminSession.id}
+        onDelete={(account) => setUserToDelete(account)}
+        onTogglePlan={handleTogglePlan}
+      />
+    )
   } else if (section === 'payments') {
     page = <PaymentsPage />
   } else {
-    page = <OverviewPage paid={paid} other={other} bugs={allBugReports} users={allAccounts} revenue={revenue} openBugs={openBugs} navigate={navigate} adminLog={adminLog} />
+    page = <OverviewPage paid={paid} other={other} bugs={allBugReports} users={usersList} revenue={revenue} openBugs={openBugs} navigate={navigate} adminLog={adminLog} toast={toast} />
   }
 
   return (
@@ -697,18 +932,26 @@ export function Admin() {
             <p className="admin-shell__signed">Signed in as {adminSession.email}</p>
           </div>
           <div className="admin-shell__top-actions">
-            <Button variant="secondary" size="sm" icon={RefreshCw} onClick={refreshAdminData}>Refresh</Button>
-            <DemoTag>Local demo data</DemoTag>
+            <Button variant="secondary" size="sm" icon={RefreshCw} onClick={() => { refreshAdminData(); loadLiveAdminData() }} disabled={loadingLive}>
+              {loadingLive ? 'Refreshing…' : 'Refresh'}
+            </Button>
+            <Badge tone="green" dot>Live MongoDB</Badge>
           </div>
         </div>
         <div className="admin-shell__content page page--admin">
-          <div className="admin-banner" role="note">
-            <ShieldCheck size={17} aria-hidden="true" />
-            <p><strong>Separate admin area.</strong> This is not the developer workspace. Data is saved only in this browser in this demo.</p>
-          </div>
           {page}
         </div>
       </div>
+
+      <ConfirmModal
+        open={Boolean(userToDelete)}
+        onClose={() => { if (!deletingUser) setUserToDelete(null) }}
+        onConfirm={confirmDeleteUser}
+        title={`Delete ${userToDelete?.name || userToDelete?.email || 'this user'}?`}
+        description="This permanently deletes their MongoDB user account along with their owned projects, tasks, updates, chat messages, and purchases."
+        confirmLabel={deletingUser ? 'Deleting…' : 'Delete user'}
+        confirmIcon={Trash2}
+      />
     </div>
   )
 }

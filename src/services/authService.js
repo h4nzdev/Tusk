@@ -24,4 +24,36 @@ export const authService = {
   getGoogleUrl() {
     return apiRequest('/auth/google/url', { auth: false })
   },
+
+  saveGroqKey(apiKey) {
+    return apiRequest('/auth/groq-key', { method: 'PUT', body: { apiKey } })
+  },
+
+  removeGroqKey() {
+    return apiRequest('/auth/groq-key', { method: 'DELETE' })
+  },
+
+  setUsername(username) {
+    return apiRequest('/auth/username', { method: 'PUT', body: { username } })
+  },
+
+  setPasscode(passcode) {
+    return apiRequest('/auth/passcode', { method: 'PUT', body: { passcode } })
+  },
+
+  verifyPasscode(passcode) {
+    return apiRequest('/auth/passcode/verify', { method: 'POST', body: { passcode } })
+  },
+
+  removePasscode(passcode) {
+    return apiRequest('/auth/passcode', { method: 'DELETE', body: { passcode } })
+  },
+
+  updateNotifications(emailNotifications) {
+    return apiRequest('/auth/notifications', { method: 'PATCH', body: { emailNotifications } })
+  },
+
+  sendTestEmail() {
+    return apiRequest('/auth/test-email', { method: 'POST' })
+  },
 }

@@ -82,18 +82,23 @@ const QUESTIONS = [
 const TOUR_STEPS = [
   {
     selector: '[data-tour="create-project"]',
-    title: 'Start with a project',
-    text: 'Use this button whenever you want to spin up a new project.',
+    title: 'Import or create a project',
+    text: 'Connect a GitHub repo so Tusk AI reads your README & codebase, or set up a project manually.',
   },
   {
     selector: '[data-tour="sidebar-projects"]',
-    title: 'Your projects live here',
-    text: 'Open Projects to see all your active work, milestones, and client shares.',
+    title: 'Milestones, AI & team invites',
+    text: 'Draft codebase-aware tasks with Groq AI, invite devs by @username, and share a live Client Portal.',
+  },
+  {
+    selector: '[data-tour="sidebar-roadmap"]',
+    title: 'Interactive Project Mind Map',
+    text: 'Visualize releases, phases, and tasks as a connected mind map — zoom, pan, or go full screen.',
   },
   {
     selector: '[data-tour="sidebar-tasks"]',
-    title: 'Stay on top of tasks',
-    text: 'Check due dates, move items across stages, and keep momentum here.',
+    title: 'Tasks & Whiteboard Board',
+    text: 'Track tasks grouped by milestone or switch to the zoomable whiteboard canvas.',
   },
 ]
 
@@ -287,24 +292,28 @@ export function MascotTour({ onFinish, email = '' }) {
       exit={{ opacity: 0 }}
     >
       <motion.div
-        className="tour-chat"
+        className="tour-stage"
         initial={{ opacity: 0, y: 20, scale: 0.96 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         exit={{ opacity: 0, y: 12, scale: 0.97 }}
         transition={{ type: 'spring', stiffness: 280, damping: 26 }}
       >
-        <div className="tour-chat__head">
-          <div className="tour-chat__who">
-            <img src={mascot} alt="Tusk mascot" className="tour-chat__avatar" draggable="false" />
-            <div>
-              <b>Tusk</b>
-              <span>Workspace setup</span>
-            </div>
-          </div>
-          <button type="button" className="tour-chat__skip" onClick={finish} aria-label="Skip setup">
-            Skip <X size={14} aria-hidden="true" />
-          </button>
+        <div className="tour-stage__mascot">
+          <img src={mascot} alt="Tusk mascot" className="tour-stage__img" draggable="false" />
         </div>
+
+        <div className="tour-chat">
+          <div className="tour-chat__head">
+            <div className="tour-chat__who">
+              <div>
+                <b>Tusk</b>
+                <span>Workspace setup</span>
+              </div>
+            </div>
+            <button type="button" className="tour-chat__skip" onClick={finish} aria-label="Skip setup">
+              Skip <X size={14} aria-hidden="true" />
+            </button>
+          </div>
 
         <div className="tour-chat__thread" ref={threadRef}>
           {messages.map((msg) => (
@@ -361,6 +370,7 @@ export function MascotTour({ onFinish, email = '' }) {
               <span key={q.id} className={i === Math.min(step, QUESTIONS.length - 1) ? 'is-on' : ''} />
             ))}
           </div>
+        </div>
         </div>
       </motion.div>
     </motion.div>

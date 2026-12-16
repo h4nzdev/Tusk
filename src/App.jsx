@@ -5,14 +5,17 @@ import { useRouter } from './lib/router'
 import { Sidebar, MobileDrawer, MobileNav } from './components/Sidebar'
 import { Topbar } from './components/Topbar'
 import { CommandPalette } from './components/CommandPalette'
-import { ToastStack, EmptyState, Modal } from './components/ui'
+import { ToastStack, EmptyState, Modal, PinPad } from './components/ui'
 import { AuthScreen } from './components/AuthScreen'
 import { SplashScreen } from './components/SplashScreen'
 import { MascotTour, TOUR_KEY } from './components/MascotTour'
+import { ThankYouOverlay } from './components/ThankYouOverlay'
 import { Overview } from './pages/Overview'
 import { Projects } from './pages/Projects'
+import { NewProject } from './pages/NewProject'
 import { ProjectDetail } from './pages/ProjectDetail'
 import { Tasks } from './pages/Tasks'
+import { Roadmap } from './pages/Roadmap'
 import { TaskDetail } from './pages/TaskDetail'
 import { Landing } from './pages/Landing'
 import { Updates, UpdateEditor } from './pages/Updates'
@@ -47,11 +50,14 @@ const UPGRADE_NUDGE_KEY = 'tusk-upgrade-nudge-v1'
 
 const PLAN_COMPARISON = [
   { label: 'Projects', free: '1 project', paid: 'Unlimited projects' },
-  { label: 'Tasks, board & milestones', free: true, paid: true },
-  { label: 'Groq AI assistant & task drafting', free: '5 / day', paid: '30 / day' },
-  { label: 'Live Client Share link & chat', free: false, paid: true },
-  { label: 'GitHub OAuth (private repos)', free: false, paid: true },
-  { label: 'Client updates & history', free: false, paid: true },
+  { label: 'Groq AI (chat, codebase analysis, task drafting & commit checks)', free: '5 / day', paid: '5 / day + unlimited BYOK' },
+  { label: 'Tasks, project-grouped whiteboard & milestones', free: false, paid: true },
+  { label: 'Interactive Project Mind Map (Roadmap)', free: false, paid: true },
+  { label: 'Real-time Socket.IO sync, auto status chat & in-app alerts', free: false, paid: true },
+  { label: 'Team collaboration (invite devs by @username or email)', free: false, paid: true },
+  { label: 'Client Portal (passcode lock, view-only toggle, client AI & theme)', free: false, paid: true },
+  { label: 'Automatic dev & client email notifications', free: false, paid: true },
+  { label: 'GitHub OAuth (private & collab repos, live commits & PRs)', free: false, paid: true },
 ]
 
 function PlanComparison({ onPay, busy }) {
@@ -132,7 +138,7 @@ function Paywall({ title, message }) {
         <PlanComparison onPay={pay} busy={busy} />
         <div className="admin-banner" role="note" style={{ borderColor: 'rgba(59,130,246,0.18)', background: 'rgba(59,130,246,0.06)' }}>
           <Lock size={16} aria-hidden="true" />
-          <p><strong>Secure checkout via Xendit.</strong> Supports GCash, Maya, Card, GrabPay, and bank transfer. No recurring charges.</p>
+          <p><strong>One-time ₱99 via Xendit</strong> (GCash, Maya, Card, GrabPay). Includes 5 built-in AI requests/day — add your own free Groq API key in Settings anytime for unlimited AI &amp; read-only GitHub code analysis.</p>
         </div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
           <button type="button" className="btn btn--secondary" onClick={() => navigate('/projects')}>
@@ -150,17 +156,32 @@ function Paywall({ title, message }) {
 
 function Workspace() {
   const { path, segments, query, navigate } = useRouter()
-  const { preferences, setPreferences, toasts, dismissToast, isAuthenticated, authLoading, profile, hasPaidPlan, purchasePlan } = useApp()
+  const { preferences, setPreferences, toasts, dismissToast, isAuthenticated, authLoading, session, profile, hasPaidPlan, purchasePlan, saveUsername, pinUnlocked, savePasscode, verifyPasscode, logout } = useApp()
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [splash, setSplash] = useState(false)
   const [tour, setTour] = useState(false)
+  const [thankYouOpen, setThankYouOpen] = useState(false)
   const [upgradeModal, setUpgradeModal] = useState(false)
   const [upgradeBusy, setUpgradeBusy] = useState(false)
+  const [usernameModal, setUsernameModal] = useState(false)
+  const [usernameInput, setUsernameInput] = useState('')
+  const [passcodeSetupModal, setPasscodeSetupModal] = useState(false)
+  const [setupPinInput, setSetupPinInput] = useState('')
+  const [setupPinFirst, setSetupPinFirst] = useState('')
+  const [setupPinStep, setSetupPinStep] = useState('create')
+  const [setupPinError, setSetupPinError] = useState('')
+  const [setupPinBusy, setSetupPinBusy] = useState(false)
+  const [usernameError, setUsernameError] = useState('')
+  const [usernameBusy, setUsernameBusy] = useState(false)
+  const [pinInput, setPinInput] = useState('')
+  const [pinError, setPinError] = useState('')
+  const [pinBusy, setPinBusy] = useState(false)
   const wasAuthenticated = useRef(false)
   const splashShown = useRef(false)
   const tourCheckedFor = useRef('')
   const nudgeCheckedFor = useRef('')
+  const usernameCheckedFor = useRef('')
   const isMobile = useMediaQuery('(max-width: 900px)')
   const collapsed = preferences.compactSidebar
 
@@ -211,9 +232,131 @@ function Workspace() {
     return () => clearTimeout(t)
   }, [splash, isAuthenticated, profile?.email])
 
+  // First-time username setup prompt (shown once if account has no username yet)
+  useEffect(() => {
+    if (splash || tour || authLoading || !isAuthenticated || !profile?.email || segments[0] === 'client') {
+      return undefined
+    }
+    if (session?.username) {
+      setUsernameModal(false)
+      return undefined
+    }
+    const key = `tusk-username-prompt-skipped:${profile.email.toLowerCase()}`
+    if (usernameCheckedFor.current === key) return undefined
+    let skipped = false
+    try { skipped = localStorage.getItem(key) === '1' } catch { skipped = false }
+    if (skipped) {
+      usernameCheckedFor.current = key
+      return undefined
+    }
+    const suggested = profile.email.split('@')[0].toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 24)
+    const t = setTimeout(() => {
+      usernameCheckedFor.current = key
+      setUsernameInput(suggested)
+      setUsernameError('')
+      setUsernameModal(true)
+    }, 450)
+    return () => clearTimeout(t)
+  }, [splash, tour, authLoading, isAuthenticated, session?.username, profile?.email, segments])
+
+  const handleTourFinish = () => {
+    setTour(false)
+    const email = (profile?.email || '').toLowerCase()
+    const userSkipped = email ? (() => { try { return localStorage.getItem(`tusk-username-prompt-skipped:${email}`) === '1' } catch { return false } })() : false
+    if (session?.username || userSkipped) {
+      openPasscodeSetupIfNeeded()
+    }
+  }
+
+  const openPasscodeSetupIfNeeded = () => {
+    if (session?.passcodeEnabled || !profile?.email) return
+    let skipped = false
+    try { skipped = localStorage.getItem(`tusk-pin-setup-skipped:${profile.email.toLowerCase()}`) === '1' } catch { skipped = false }
+    if (!skipped) {
+      setSetupPinInput('')
+      setSetupPinFirst('')
+      setSetupPinStep('create')
+      setSetupPinError('')
+      setPasscodeSetupModal(true)
+    }
+  }
+
+  const skipUsernameModal = () => {
+    setUsernameModal(false)
+    if (profile?.email) {
+      try { localStorage.setItem(`tusk-username-prompt-skipped:${profile.email.toLowerCase()}`, '1') } catch { /* ignore */ }
+    }
+    openPasscodeSetupIfNeeded()
+  }
+
+  const skipPasscodeSetup = () => {
+    setPasscodeSetupModal(false)
+    if (profile?.email) {
+      try { localStorage.setItem(`tusk-pin-setup-skipped:${profile.email.toLowerCase()}`, '1') } catch { /* ignore */ }
+    }
+  }
+
+  const submitPinUnlock = async (event) => {
+    event?.preventDefault?.()
+    if (pinBusy || !pinInput.trim()) return
+    setPinBusy(true)
+    setPinError('')
+    const res = await verifyPasscode(pinInput)
+    setPinBusy(false)
+    if (res?.error) {
+      setPinError(res.error)
+      return
+    }
+    setPinInput('')
+  }
+
+  const submitUsernameModal = async (event) => {
+    event?.preventDefault?.()
+    if (usernameBusy || !usernameInput.trim()) return
+    setUsernameBusy(true)
+    setUsernameError('')
+    const res = await saveUsername(usernameInput)
+    setUsernameBusy(false)
+    if (res?.error) {
+      setUsernameError(res.error)
+      return
+    }
+    setUsernameModal(false)
+    openPasscodeSetupIfNeeded()
+  }
+
+  const submitPasscodeSetup = async () => {
+    if (setupPinBusy || setupPinInput.length < 4) return
+    if (setupPinStep === 'create') {
+      setSetupPinFirst(setupPinInput)
+      setSetupPinInput('')
+      setSetupPinError('')
+      setSetupPinStep('confirm')
+      return
+    }
+    if (setupPinInput !== setupPinFirst) {
+      setSetupPinError('Passcodes do not match. Try again.')
+      setSetupPinInput('')
+      return
+    }
+    setSetupPinBusy(true)
+    setSetupPinError('')
+    const res = await savePasscode(setupPinInput)
+    setSetupPinBusy(false)
+    if (res?.error) {
+      setSetupPinError(res.error)
+      return
+    }
+    setSetupPinInput('')
+    setSetupPinFirst('')
+    setSetupPinStep('create')
+    setPasscodeSetupModal(false)
+  }
+
   // New free user welcome upgrade popup (shown once per account after splash + tour)
   useEffect(() => {
-    if (splash || tour || !isAuthenticated || hasPaidPlan || !profile?.email || segments[0] === 'client' || segments[0] === 'upgrade') {
+    if (authLoading || splash || tour || !isAuthenticated || hasPaidPlan || !profile?.email || segments[0] === 'client' || segments[0] === 'upgrade') {
+      if (hasPaidPlan) setUpgradeModal(false)
       return undefined
     }
     const key = `${UPGRADE_NUDGE_KEY}:${profile.email.toLowerCase()}`
@@ -229,7 +372,7 @@ function Workspace() {
       setUpgradeModal(true)
     }, 500)
     return () => clearTimeout(t)
-  }, [splash, tour, isAuthenticated, hasPaidPlan, profile?.email, segments])
+  }, [authLoading, splash, tour, isAuthenticated, hasPaidPlan, profile?.email, segments])
 
   const dismissUpgradeModal = () => {
     setUpgradeModal(false)
@@ -241,11 +384,25 @@ function Workspace() {
   const startUpgradeFromModal = async () => {
     if (upgradeBusy) return
     setUpgradeBusy(true)
+    if (profile?.email) {
+      try { localStorage.setItem(`${UPGRADE_NUDGE_KEY}:${profile.email.toLowerCase()}`, '1') } catch { /* ignore */ }
+    }
     const result = await purchasePlan({ method: 'Xendit' })
     if (result?.redirecting) return
     setUpgradeBusy(false)
     if (!result?.error) dismissUpgradeModal()
   }
+
+  useEffect(() => {
+    const onReplayTour = () => setTour(true)
+    const onPaymentUnlocked = () => setThankYouOpen(true)
+    window.addEventListener('tusk:replay-tour', onReplayTour)
+    window.addEventListener('tusk:payment-unlocked', onPaymentUnlocked)
+    return () => {
+      window.removeEventListener('tusk:replay-tour', onReplayTour)
+      window.removeEventListener('tusk:payment-unlocked', onPaymentUnlocked)
+    }
+  }, [])
 
   useEffect(() => {
     const onKey = (event) => {
@@ -316,7 +473,7 @@ function Workspace() {
 
   let page = null
   const needsPayment = isAuthenticated && !hasPaidPlan && !isClientView
-  const projectTab = root === 'projects' ? (third || 'overview') : null
+  const projectTab = root === 'projects' ? (query.tab || third || 'overview') : null
   const blockedProjectTab = projectTab && ['sharing', 'github', 'assistant', 'tasks', 'updates', 'chat'].includes(projectTab)
   const allowedWhenUnpaid =
     !root ||
@@ -325,7 +482,7 @@ function Workspace() {
     root === 'upgrade' ||
     root === 'projects' // project page allowed, but some tabs/actions are blocked below
 
-  if (needsPayment && (!allowedWhenUnpaid || blockedProjectTab || root === 'tasks' || root === 'updates' || root === 'assistant' || root === 'github' || root === 'sharing')) {
+  if (needsPayment && (!allowedWhenUnpaid || blockedProjectTab || root === 'roadmap' || root === 'tasks' || root === 'updates' || root === 'assistant' || root === 'github' || root === 'sharing')) {
     const msg =
       root === 'sharing' || projectTab === 'sharing'
         ? 'Sharing with a client is available after payment. You can still create 1 project for free.'
@@ -338,11 +495,15 @@ function Workspace() {
   } else if (!root || root === 'overview' || root === 'auth' || root === 'login') {
     page = <Overview />
   } else if (root === 'projects') {
-    if (second && third === 'tasks' && fourth) {
+    if (second === 'new') {
+      page = <NewProject />
+    } else if (second && third === 'tasks' && fourth) {
       page = <TaskDetail projectId={second} taskId={fourth} />
     } else {
       page = second ? <ProjectDetail projectId={second} tab={third} /> : <Projects />
     }
+  } else if (root === 'roadmap') {
+    page = <Roadmap />
   } else if (root === 'tasks') {
     page = second ? <TaskDetail taskId={second} /> : <Tasks />
   } else if (root === 'updates') {
@@ -386,6 +547,58 @@ function Workspace() {
         <ToastStack toasts={toasts} onDismiss={dismissToast} />
         <AnimatePresence>{splash ? <SplashScreen onDone={() => setSplash(false)} /> : null}</AnimatePresence>
       </>
+    )
+  }
+
+  if (isAuthenticated && !isClientView && session?.passcodeEnabled && !pinUnlocked) {
+    return (
+      <div className="auth-shell" style={{ minHeight: '100svh', display: 'grid', placeItems: 'center', padding: 20 }}>
+        <div className="card" style={{ width: 'min(400px, 100%)', padding: '26px 24px', gap: 16 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', gap: 8 }}>
+            <span className="settings-head__icon" style={{ width: 44, height: 44 }}>
+              <Lock size={20} aria-hidden="true" />
+            </span>
+            <h1 style={{ margin: 0, fontSize: 19, fontWeight: 700 }}>Enter your passcode</h1>
+            <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+              Signed in as <strong>{profile?.email || session?.email}</strong>. Enter your 4–6 digit PIN to unlock Tusk.
+            </p>
+          </div>
+          <PinPad
+            value={pinInput}
+            onChange={(val) => {
+              setPinInput(val)
+              setPinError('')
+            }}
+            onSubmit={submitPinUnlock}
+            disabled={pinBusy}
+            error={pinError}
+            hint="Enter 4 to 6 digits using the keypad or keyboard."
+            label="Unlock passcode"
+          />
+          <button
+            type="button"
+            className="btn btn--primary"
+            style={{ width: '100%' }}
+            disabled={pinBusy || pinInput.length < 4}
+            onClick={submitPinUnlock}
+          >
+            {pinBusy ? 'Verifying…' : 'Unlock workspace'}
+          </button>
+          <button
+            type="button"
+            className="btn btn--ghost"
+            style={{ width: '100%' }}
+            onClick={() => {
+              setPinInput('')
+              setPinError('')
+              logout()
+            }}
+          >
+            Sign out
+          </button>
+        </div>
+        <ToastStack toasts={toasts} onDismiss={dismissToast} />
+      </div>
     )
   }
 
@@ -446,10 +659,120 @@ function Workspace() {
       />
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} navigate={navigate} />
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
-      <AnimatePresence>{tour ? <MascotTour email={profile?.email || ''} onFinish={() => setTour(false)} /> : null}</AnimatePresence>
+      <AnimatePresence>{tour ? <MascotTour email={profile?.email || ''} onFinish={handleTourFinish} /> : null}</AnimatePresence>
+      <AnimatePresence>{thankYouOpen ? <ThankYouOverlay name={profile?.name || ''} onDone={() => setThankYouOpen(false)} /> : null}</AnimatePresence>
       <AnimatePresence>{splash ? <SplashScreen onDone={() => setSplash(false)} /> : null}</AnimatePresence>
       <Modal
-        open={upgradeModal && !hasPaidPlan}
+        open={usernameModal && !session?.username}
+        onClose={skipUsernameModal}
+        title="Claim your Tusk @username"
+        description="Choose a unique username so teammates can invite you to collaborate on projects."
+        footer={
+          <>
+            <span className="modal__footer-spacer" />
+            <button type="button" className="btn btn--secondary" onClick={skipUsernameModal} disabled={usernameBusy}>
+              Skip for now
+            </button>
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={submitUsernameModal}
+              disabled={usernameBusy || !usernameInput.trim()}
+            >
+              {usernameBusy ? 'Saving…' : 'Save username'}
+            </button>
+          </>
+        }
+      >
+        <form className="form" onSubmit={submitUsernameModal}>
+          <div className="field">
+            <label className="field__label" htmlFor="setup-username">Username</label>
+            <div className="input-with-icon">
+              <span style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', fontWeight: 700, color: 'var(--text-tertiary)', fontSize: 13 }}>@</span>
+              <input
+                id="setup-username"
+                className="input input--mono"
+                style={{ paddingLeft: 28 }}
+                value={usernameInput}
+                onChange={(e) => {
+                  setUsernameInput(e.target.value.toLowerCase().replace(/[^a-z0-9._-]/g, ''))
+                  setUsernameError('')
+                }}
+                placeholder="your.username"
+                maxLength={24}
+                autoFocus
+              />
+            </div>
+            {usernameError ? (
+              <p className="field__error" role="alert">{usernameError}</p>
+            ) : (
+              <p className="field__hint">3–24 characters (letters, numbers, dots, underscores, hyphens). You can change it anytime in Settings.</p>
+            )}
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={passcodeSetupModal && !session?.passcodeEnabled}
+        onClose={skipPasscodeSetup}
+        title={setupPinStep === 'confirm' ? 'Confirm your passcode' : 'Set a login passcode'}
+        description={
+          setupPinStep === 'confirm'
+            ? 'Re-enter the same PIN to make sure it matches.'
+            : 'Add a 4 to 6 digit PIN for quick extra security after Google Sign-In.'
+        }
+        footer={
+          <>
+            {setupPinStep === 'confirm' ? (
+              <button
+                type="button"
+                className="btn btn--ghost"
+                disabled={setupPinBusy}
+                onClick={() => {
+                  setSetupPinStep('create')
+                  setSetupPinInput('')
+                  setSetupPinFirst('')
+                  setSetupPinError('')
+                }}
+              >
+                Back
+              </button>
+            ) : null}
+            <span className="modal__footer-spacer" />
+            <button type="button" className="btn btn--secondary" onClick={skipPasscodeSetup} disabled={setupPinBusy}>
+              Skip for now
+            </button>
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={submitPasscodeSetup}
+              disabled={setupPinBusy || setupPinInput.length < 4}
+            >
+              {setupPinBusy ? 'Saving…' : setupPinStep === 'confirm' ? 'Confirm & save' : 'Continue'}
+            </button>
+          </>
+        }
+      >
+        <PinPad
+          value={setupPinInput}
+          onChange={(val) => {
+            setSetupPinInput(val)
+            setSetupPinError('')
+          }}
+          onSubmit={submitPasscodeSetup}
+          disabled={setupPinBusy}
+          error={setupPinError}
+          hint={
+            setupPinStep === 'confirm'
+              ? 'Re-enter your 4–6 digit PIN to confirm.'
+              : 'Tap the keypad or type 4–6 digits on your keyboard.'
+          }
+          label={setupPinStep === 'confirm' ? 'Confirm login passcode' : 'Set login passcode'}
+        />
+      </Modal>
+
+      <Modal
+        open={upgradeModal && !hasPaidPlan && !usernameModal && !passcodeSetupModal}
         onClose={dismissUpgradeModal}
         size="lg"
         title={`Welcome to Tusk, ${(profile?.name || 'there').split(' ')[0]}!`}

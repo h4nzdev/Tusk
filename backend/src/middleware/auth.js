@@ -31,3 +31,12 @@ export function requireRole(...roles) {
     next();
   };
 }
+
+export function requirePaidPlan(req, _res, next) {
+  if (!req.user || (req.user.plan !== 'paid' && req.user.role !== 'admin')) {
+    return next(
+      new AppError('This feature requires Tusk Complete (₱99 one-time). Upgrade to unlock.', 403),
+    );
+  }
+  return next();
+}

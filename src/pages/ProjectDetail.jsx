@@ -12,10 +12,13 @@ import {
   GitBranch,
   GripVertical,
   ListChecks,
+  Mail,
+  MessageSquare,
   Plus,
   Share2,
   Sparkles,
   Trash2,
+  UserPlus,
   Users,
 } from 'lucide-react'
 import { GithubIcon } from '../components/GithubIcon.jsx'
@@ -31,7 +34,7 @@ import {
   taskStats,
   tasksForProject,
 } from '../lib/derive'
-import { Badge, Button, ConfirmModal, DemoTag, EmptyState, Progress, Ring, SectionHeader } from '../components/ui'
+import { Badge, Button, ConfirmModal, DemoTag, EmptyState, Progress, Ring, SectionHeader, TabBar } from '../components/ui'
 import { TaskDialog, TaskRow } from '../components/TaskParts'
 import { UpdateCard } from '../components/UpdateCard'
 import { AssistantChat } from '../components/AssistantChat'
@@ -40,17 +43,25 @@ import { SharePanel } from '../components/SharePanel'
 import { GithubActivity } from './GithubActivity'
 
 const TABS = [
-  { id: 'overview', label: 'Overview' },
-  { id: 'updates', label: 'Updates' },
-  { id: 'chat', label: 'Client chat' },
-  { id: 'github', label: 'GitHub Activity' },
-  { id: 'assistant', label: 'AI Assistant' },
-  { id: 'sharing', label: 'Sharing' },
+  { id: 'overview', label: 'Overview', icon: FolderClosed },
+  { id: 'updates', label: 'Updates', icon: FileText },
+  { id: 'chat', label: 'Client chat', icon: MessageSquare },
+  { id: 'github', label: 'GitHub Activity', icon: GithubIcon },
+  { id: 'assistant', label: 'AI Assistant', icon: Sparkles },
+  { id: 'sharing', label: 'Sharing', icon: Share2 },
+]
+
+const BULK_AI_PRESETS = [
+  { id: 'auto', label: 'Suggest from codebase', prompt: '' },
+  { id: 'core', label: 'Core build', prompt: 'Focus on the essential core implementation tasks for this milestone.' },
+  { id: 'backend', label: 'Backend & API', prompt: 'Focus on backend routes, models, validation, and data flow for this milestone.' },
+  { id: 'ui', label: 'UI & UX', prompt: 'Focus on frontend components, states, responsiveness, and UX polish for this milestone.' },
+  { id: 'qa', label: 'Testing & QA', prompt: 'Focus on edge cases, error handling, security checks, and testing for this milestone.' },
 ]
 
 export function ProjectDetail({ projectId, tab = 'overview' }) {
-  const { projects, tasks, updates, sharing, messages, updateTask, toggleMilestone, addMilestone, removeMilestone, reorderMilestones, addTasksToMilestone, deleteProject, hasPaidPlan, toast } = useApp()
-  const { navigate } = useRouter()
+  const { session, projects, tasks, updates, sharing, messages, updateTask, toggleMilestone, addMilestone, removeMilestone, reorderMilestones, addTasksToMilestone, updateProjectClientEmail, inviteCollaborator, removeCollaborator, deleteProject, hasPaidPlan, toast } = useApp()
+  const { navigate, query } = useRouter()
   const project = projects.find((item) => item.id === projectId)
   const [taskOpen, setTaskOpen] = useState(false)
   const [editing, setEditing] = useState(null)
@@ -59,6 +70,7 @@ export function ProjectDetail({ projectId, tab = 'overview' }) {
   const [bulkMilestoneId, setBulkMilestoneId] = useState('')
   const [bulkText, setBulkText] = useState('')
   const [bulkAiBusy, setBulkAiBusy] = useState(false)
+  const [bulkAiMeta, setBulkAiMeta] = useState(null)
   const [dragMilestoneId, setDragMilestoneId] = useState('')
   const [dropTargetId, setDropTargetId] = useState('')
   const [editMilestones, setEditMilestones] = useState(false)
@@ -66,6 +78,11 @@ export function ProjectDetail({ projectId, tab = 'overview' }) {
   const [confirmDeleteProject, setConfirmDeleteProject] = useState(false)
   const [deletingProject, setDeletingProject] = useState(false)
   const [expandedMilestones, setExpandedMilestones] = useState(() => new Set())
+  const [clientEmailInput, setClientEmailInput] = useState(() => project?.clientEmail || '')
+  const [savingClientEmail, setSavingClientEmail] = useState(false)
+  const [inviteInput, setInviteInput] = useState('')
+  const [inviteError, setInviteError] = useState('')
+  const [inviting, setInviting] = useState(false)
 
   const toggleMilestoneTasks = (id) => {
     setExpandedMilestones((current) => {
@@ -76,25 +93,35 @@ export function ProjectDetail({ projectId, tab = 'overview' }) {
     })
   }
 
-  const generateMilestoneTasks = async (milestone, linkedTasks) => {
+  const generateMilestoneTasks = async (milestone, linkedTasks, presetPrompt = null) => {
     if (bulkAiBusy) return
     if (!getAuthToken()) {
       toast('Sign in to use Groq AI', 'error', 'AI task generation requires a backend session.')
       return
     }
     setBulkAiBusy(true)
+    setBulkAiMeta(null)
     try {
       const res = await assistantService.draftTasks({
+        projectId: project.id,
         milestoneLabel: milestone.label,
         projectName: project.name,
         projectDescription: project.description || '',
-        prompt: bulkText.trim(),
+        prompt: presetPrompt !== null ? presetPrompt : bulkText.trim(),
         existingTitles: linkedTasks.map((t) => t.title),
       })
       const titles = Array.isArray(res?.titles) ? res.titles : []
       if (titles.length) {
         setBulkText(titles.join('\n'))
-        toast(`Generated ${titles.length} tasks`, 'success', 'Review or edit, then click Add tasks.')
+        setBulkAiMeta({
+          reason: res?.reason || '',
+          filesRead: Array.isArray(res?.filesRead) ? res.filesRead : [],
+        })
+        toast(
+          `Generated ${titles.length} project-aware tasks`,
+          'success',
+          res?.filesRead?.length ? `Read ${res.filesRead.join(', ')}` : 'Review or edit, then click Add tasks.',
+        )
       }
     } catch (err) {
       toast('AI generation failed', 'error', err.message)
@@ -126,7 +153,8 @@ export function ProjectDetail({ projectId, tab = 'overview' }) {
   const milestones = Array.isArray(project.milestones) ? project.milestones : []
   const completedMilestones = milestones.filter((m) => m.done).length
   const overdue = projectTasks.filter((task) => isOverdue(task.due, task.status))
-  const activeTab = TABS.some((item) => item.id === tab) ? tab : 'overview'
+  const requestedTab = query?.tab || tab || 'overview'
+  const activeTab = TABS.some((item) => item.id === requestedTab) ? requestedTab : 'overview'
   const share = sharing[project.id]
 
   const openTask = (task) => {
@@ -192,34 +220,21 @@ export function ProjectDetail({ projectId, tab = 'overview' }) {
         </header>
       ) : null}
 
-      <div className="project-tabs" role="tablist" aria-label="Project sections">
-        {TABS.map((item) => {
-          const active = activeTab === item.id
-          return (
-            <button
-              key={item.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              className={`project-tab ${active ? 'is-active' : ''}`}
-              onClick={() => navigate(item.id === 'overview' ? `/projects/${project.id}` : `/projects/${project.id}/${item.id}`)}
-            >
-              {active ? (
-                <motion.span
-                  layoutId="project-tab"
-                  className="project-tab__bg"
-                  transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-                />
-              ) : null}
-              <span className="project-tab__label">
-                {item.label}
-                {item.id === 'chat' && projectMessages.length > 0 ? <span className="project-tab__count">{projectMessages.length}</span> : null}
-                {item.id === 'updates' ? <span className="project-tab__count">{projectUpdates.length}</span> : null}
-              </span>
-            </button>
-          )
-        })}
-      </div>
+      <TabBar
+        tabs={TABS.map((item) => ({
+          ...item,
+          count:
+            item.id === 'chat' && projectMessages.length > 0
+              ? projectMessages.length
+              : item.id === 'updates'
+                ? projectUpdates.length
+                : null,
+        }))}
+        value={activeTab}
+        onChange={(id) => navigate(`/projects/${project.id}?tab=${id}`)}
+        label="Project sections"
+        layoutId="project-tab"
+      />
 
       <AnimatePresence mode="wait">
         <motion.div
@@ -387,6 +402,7 @@ export function ProjectDetail({ projectId, tab = 'overview' }) {
                                       if (!hasPaidPlan) { toast('Tasks are locked', 'error', 'Pay to add tasks.'); return }
                                       setBulkMilestoneId((current) => (current === milestone.id ? '' : milestone.id))
                                       setBulkText('')
+                                      setBulkAiMeta(null)
                                     }}
                                     aria-expanded={addingBulk}
                                     aria-controls={`bulk-tasks-${milestone.id}`}
@@ -455,12 +471,42 @@ export function ProjectDetail({ projectId, tab = 'overview' }) {
                                     if (titles.length === 0) return
                                     addTasksToMilestone({ projectId: project.id, milestoneId: milestone.id, titles })
                                     setBulkText('')
+                                    setBulkAiMeta(null)
                                     setBulkMilestoneId('')
                                   }}
                                 >
                                   <label className="milestone-bulk__label" htmlFor={`bulk-input-${milestone.id}`}>
-                                    Add tasks to this milestone (one per line)
+                                    Quick AI suggestions or type one task per line
                                   </label>
+                                  <div className="filter-chips" style={{ margin: '2px 0 6px' }} role="group" aria-label="Quick AI task presets">
+                                    {BULK_AI_PRESETS.map((preset) => (
+                                      <button
+                                        key={preset.id}
+                                        type="button"
+                                        className="chip"
+                                        disabled={bulkAiBusy}
+                                        onClick={() => generateMilestoneTasks(milestone, linked, preset.prompt)}
+                                      >
+                                        <Sparkles size={11} aria-hidden="true" style={{ marginRight: 4 }} />
+                                        {preset.label}
+                                      </button>
+                                    ))}
+                                  </div>
+                                  {bulkAiMeta?.reason || bulkAiMeta?.filesRead?.length ? (
+                                    <div className="repo-insight" style={{ margin: '2px 0 6px', padding: '8px 10px' }} role="status">
+                                      {bulkAiMeta.reason ? (
+                                        <p className="repo-insight__summary" style={{ margin: 0, fontSize: 12.5 }}>
+                                          <Sparkles size={12} aria-hidden="true" style={{ verticalAlign: '-1px', marginRight: 5 }} />
+                                          {bulkAiMeta.reason}
+                                        </p>
+                                      ) : null}
+                                      {bulkAiMeta.filesRead?.length ? (
+                                        <div className="repo-insight__meta" style={{ marginTop: bulkAiMeta.reason ? 4 : 0 }}>
+                                          <span>Read: <b>{bulkAiMeta.filesRead.join(', ')}</b></span>
+                                        </div>
+                                      ) : null}
+                                    </div>
+                                  ) : null}
                                   <textarea
                                     id={`bulk-input-${milestone.id}`}
                                     className="input input--textarea milestone-bulk__input"
@@ -605,7 +651,122 @@ export function ProjectDetail({ projectId, tab = 'overview' }) {
                       <b>{share?.enabled && !share.revoked ? 'Link active' : 'Private'}</b>
                     </li>
                   </ul>
-                  <p className="card__footnote">Repository connection is display-only. Sample activity only.</p>
+                  <form
+                    style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 8 }}
+                    onSubmit={async (event) => {
+                      event.preventDefault()
+                      setSavingClientEmail(true)
+                      await updateProjectClientEmail(project.id, clientEmailInput)
+                      setSavingClientEmail(false)
+                    }}
+                  >
+                    <label htmlFor="project-client-email" style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <Mail size={13} aria-hidden="true" /> Client email notifications
+                    </label>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <input
+                        id="project-client-email"
+                        type="email"
+                        className="input"
+                        style={{ flex: 1, minWidth: 0, height: 34, fontSize: 12.5 }}
+                        value={clientEmailInput}
+                        onChange={(e) => setClientEmailInput(e.target.value)}
+                        placeholder="client@company.com"
+                      />
+                      <Button variant="secondary" size="sm" type="submit" disabled={savingClientEmail}>
+                        {savingClientEmail ? 'Saving…' : 'Save'}
+                      </Button>
+                    </div>
+                    <p className="card__footnote" style={{ margin: 0 }}>
+                      Notifies the client when you publish updates, complete milestones, or send messages.
+                    </p>
+                  </form>
+                </section>
+
+                <section className="card">
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <h2 className="card__title">Project team</h2>
+                    <Badge tone="blue">{1 + (project.collaborators?.length || 0)}</Badge>
+                  </div>
+                  <ul className="fact-list" style={{ marginTop: 8 }}>
+                    <li>
+                      <Users size={14} aria-hidden="true" />
+                      <span>
+                        {project.ownerInfo?.name || 'Owner'}
+                        {project.ownerInfo?.username ? <span className="muted mono" style={{ marginLeft: 5, fontSize: 11.5 }}>@{project.ownerInfo.username}</span> : null}
+                      </span>
+                      <Badge tone="gray">Owner</Badge>
+                    </li>
+                    {(project.collaborators || []).map((member) => {
+                      const canRemove = !project.ownerId || !session?.id || project.ownerId === session.id
+                      return (
+                        <li key={member.id}>
+                          <Users size={14} aria-hidden="true" />
+                          <span>
+                            {member.name}
+                            {member.username ? <span className="muted mono" style={{ marginLeft: 5, fontSize: 11.5 }}>@{member.username}</span> : null}
+                          </span>
+                          {canRemove ? (
+                            <button
+                              type="button"
+                              className="link-btn"
+                              style={{ color: 'var(--red, #dc2626)', fontSize: 12 }}
+                              onClick={() => removeCollaborator(project.id, member.id)}
+                            >
+                              Remove
+                            </button>
+                          ) : (
+                            <Badge tone="blue">Dev</Badge>
+                          )}
+                        </li>
+                      )
+                    })}
+                  </ul>
+                  {(!project.ownerId || !session?.id || project.ownerId === session.id) ? (
+                    <form
+                      style={{ marginTop: 12, paddingTop: 12, borderTop: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 8 }}
+                      onSubmit={async (event) => {
+                        event.preventDefault()
+                        if (!inviteInput.trim() || inviting) return
+                        setInviting(true)
+                        setInviteError('')
+                        const res = await inviteCollaborator(project.id, inviteInput)
+                        setInviting(false)
+                        if (res?.error) {
+                          setInviteError(res.error)
+                          return
+                        }
+                        setInviteInput('')
+                      }}
+                    >
+                      <label htmlFor="invite-dev-input" style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <UserPlus size={13} aria-hidden="true" /> Invite a developer
+                      </label>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <input
+                          id="invite-dev-input"
+                          className="input"
+                          style={{ flex: 1, minWidth: 0, height: 34, fontSize: 12.5 }}
+                          value={inviteInput}
+                          onChange={(e) => {
+                            setInviteInput(e.target.value)
+                            setInviteError('')
+                          }}
+                          placeholder="@username or email"
+                        />
+                        <Button variant="primary" size="sm" type="submit" disabled={inviting || !inviteInput.trim()}>
+                          {inviting ? 'Inviting…' : 'Invite'}
+                        </Button>
+                      </div>
+                      {inviteError ? (
+                        <p className="field__error" role="alert" style={{ margin: 0 }}>{inviteError}</p>
+                      ) : (
+                        <p className="card__footnote" style={{ margin: 0 }}>
+                          Invited devs can manage milestones, tasks, updates &amp; chat on this project.
+                        </p>
+                      )}
+                    </form>
+                  ) : null}
                 </section>
 
                 {project.notes ? (

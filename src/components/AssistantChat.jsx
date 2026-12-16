@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import {
   ArrowUp,
+  CheckCircle2,
   FileText,
   GitPullRequest,
   ListChecks,
@@ -12,8 +13,9 @@ import {
 import { GithubIcon } from './GithubIcon.jsx'
 import mascot from '../assets/mascot.webp'
 import { assistantPrompts, assistantReplies, fallbackReply } from '../data/mock'
-import { assistantService, getAuthToken } from '../services'
+import { assistantService, clientService, getAuthToken } from '../services'
 import { useApp } from '../state/store'
+import { useRouter } from '../lib/router'
 import { Badge, Button, Ring } from './ui'
 
 function ProgressBlock({ block }) {
@@ -48,15 +50,37 @@ function TasksBlock({ block }) {
         <p className="genui__title"><ListChecks size={14} aria-hidden="true" /> {block.title}</p>
       </div>
       <ul className="genui-tasks">
-        {block.tasks.map((task) => (
-          <li key={task.title} className={task.state === 'overdue' ? 'is-overdue' : ''}>
-            <span className="genui-tasks__marker" aria-hidden="true" />
-            <span className="genui-tasks__body">
-              <span className="genui-tasks__title">{task.title}</span>
-              <span className="genui-tasks__meta">{task.meta}</span>
-            </span>
-          </li>
-        ))}
+        {block.tasks.map((task) => {
+          const isDone =
+            task.state === 'done' ||
+            task.state === 'completed' ||
+            /^(completed|done)\b/i.test(String(task.meta || '').trim())
+          return (
+            <li
+              key={task.title}
+              className={`${task.state === 'overdue' ? 'is-overdue' : ''} ${isDone ? 'is-done' : ''}`.trim()}
+            >
+              {isDone ? (
+                <CheckCircle2
+                  size={16}
+                  aria-hidden="true"
+                  style={{ color: 'var(--green, #16a34a)', flexShrink: 0, marginTop: 2 }}
+                />
+              ) : (
+                <span className="genui-tasks__marker" aria-hidden="true" />
+              )}
+              <span className="genui-tasks__body">
+                <span
+                  className="genui-tasks__title"
+                  style={isDone ? { textDecoration: 'line-through', opacity: 0.65 } : undefined}
+                >
+                  {task.title}
+                </span>
+                <span className="genui-tasks__meta">{task.meta}</span>
+              </span>
+            </li>
+          )
+        })}
       </ul>
     </div>
   )
@@ -166,6 +190,103 @@ function FeaturesBlock({ block }) {
   )
 }
 
+function TaskConfirmationsBlock({ block, onConfirmTask }) {
+  const [doneIds, setDoneIds] = useState({})
+  const [dismissedIds, setDismissedIds] = useState({})
+  const [busyId, setBusyId] = useState('')
+  const [busyAll, setBusyAll] = useState(false)
+
+  const items = Array.isArray(block.items) ? block.items : []
+  const pending = items.filter((item) => !doneIds[item.taskId] && !dismissedIds[item.taskId])
+
+  const approveOne = async (item) => {
+    if (!onConfirmTask || busyId) return
+    setBusyId(item.taskId)
+    const ok = await onConfirmTask(item)
+    setBusyId('')
+    if (ok) setDoneIds((cur) => ({ ...cur, [item.taskId]: true }))
+  }
+
+  const approveAll = async () => {
+    if (!onConfirmTask || busyAll || !pending.length) return
+    setBusyAll(true)
+    for (const item of pending) {
+      const ok = await onConfirmTask(item)
+      if (ok) setDoneIds((cur) => ({ ...cur, [item.taskId]: true }))
+    }
+    setBusyAll(false)
+  }
+
+  return (
+    <div className="genui">
+      <div className="genui__head">
+        <p className="genui__title"><CheckCircle2 size={14} aria-hidden="true" /> {block.title}</p>
+        {pending.length > 1 ? (
+          <Button variant="primary" size="sm" disabled={busyAll} onClick={approveAll}>
+            {busyAll ? 'Marking…' : `Mark all (${pending.length})`}
+          </Button>
+        ) : null}
+      </div>
+      <ul className="genui-tasks">
+        {items.map((item) => {
+          const isDone = Boolean(doneIds[item.taskId])
+          const isDismissed = Boolean(dismissedIds[item.taskId])
+          return (
+            <li key={item.taskId} className={isDone ? 'is-done' : ''} style={{ alignItems: 'flex-start', gap: 10 }}>
+              {isDone ? (
+                <CheckCircle2 size={16} aria-hidden="true" style={{ color: 'var(--green, #16a34a)', flexShrink: 0, marginTop: 2 }} />
+              ) : (
+                <span className="genui-tasks__marker" aria-hidden="true" />
+              )}
+              <span className="genui-tasks__body" style={{ flex: 1, minWidth: 0 }}>
+                <span
+                  className="genui-tasks__title"
+                  style={isDone ? { textDecoration: 'line-through', opacity: 0.65 } : undefined}
+                >
+                  {item.title}
+                </span>
+                <span className="genui-tasks__meta">
+                  {item.commitSha ? `${item.commitSha} · ` : ''}
+                  {item.commitMessage || item.reason}
+                </span>
+                {item.reason && item.commitMessage ? (
+                  <span className="genui-tasks__meta" style={{ opacity: 0.8 }}>{item.reason}</span>
+                ) : null}
+              </span>
+              <span style={{ display: 'inline-flex', gap: 6, flexShrink: 0 }}>
+                {isDone ? (
+                  <Badge tone="green">Completed</Badge>
+                ) : isDismissed ? (
+                  <Badge tone="gray">Kept open</Badge>
+                ) : (
+                  <>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      disabled={busyId === item.taskId || busyAll}
+                      onClick={() => approveOne(item)}
+                    >
+                      {busyId === item.taskId ? 'Saving…' : 'Mark complete'}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={busyId === item.taskId || busyAll}
+                      onClick={() => setDismissedIds((cur) => ({ ...cur, [item.taskId]: true }))}
+                    >
+                      Keep open
+                    </Button>
+                  </>
+                )}
+              </span>
+            </li>
+          )
+        })}
+      </ul>
+    </div>
+  )
+}
+
 const BLOCK_RENDERERS = {
   progress: ProgressBlock,
   tasks: TasksBlock,
@@ -173,6 +294,7 @@ const BLOCK_RENDERERS = {
   github: GithubBlock,
   stats: StatsBlock,
   features: FeaturesBlock,
+  task_confirmations: TaskConfirmationsBlock,
 }
 
 const SOURCE_ICONS = {
@@ -287,7 +409,7 @@ function FormattedText({ text }) {
   return blocks.length ? <div className="msg__formatted">{blocks}</div> : <p>{text}</p>
 }
 
-function Message({ message }) {
+function Message({ message, onConfirmTask }) {
   const isUser = message.role === 'user'
   return (
     <motion.div
@@ -307,7 +429,9 @@ function Message({ message }) {
           <div className="msg__blocks">
             {message.blocks.map((block) => {
               const Renderer = BLOCK_RENDERERS[block.type]
-              return Renderer ? <Renderer key={`${message.id}-${block.type}-${block.title}`} block={block} /> : null
+              return Renderer ? (
+                <Renderer key={`${message.id}-${block.type}-${block.title}`} block={block} onConfirmTask={onConfirmTask} />
+              ) : null
             })}
           </div>
         ) : null}
@@ -334,34 +458,52 @@ function Loading() {
   )
 }
 
-export function AssistantChat({ projectId, compact = false, starterMessage }) {
-  const { projects, updates } = useApp()
+export function AssistantChat({ projectId, shareToken = '', compact = false, starterMessage }) {
+  const { projects, updates, aiUsage, updateTask, toast } = useApp()
+  const { navigate } = useRouter()
   const project = projects.find((item) => item.id === projectId)
-  const hasBackend = Boolean(getAuthToken())
-  const [messages, setMessages] = useState(() => [
-    {
-      id: 'welcome',
-      role: 'assistant',
-      text:
-        starterMessage ??
-        (project
-          ? `I can summarise ${project.name} for you — progress, blockers, tasks, and updates from your workspace. What would you like to know?`
-          : 'Ask me about any project, task, milestone, or update in your Tusk workspace.'),
-      sources: project
-        ? [
-            { kind: 'Update', label: latestUpdateTitle(updates, project.id), meta: 'Latest' },
-            { kind: 'Workspace', label: `${project.client} project`, meta: hasBackend ? 'Live' : 'Demo' },
-          ]
-        : [{ kind: 'Workspace', label: hasBackend ? 'Tusk workspace' : 'Sample workspace data', meta: hasBackend ? 'Groq AI' : 'Demo' }],
-      time: 'Now',
-    },
-  ])
+  const hasBackend = Boolean(getAuthToken() || shareToken)
+  const storageKey = `tusk-ai-chat:${shareToken ? `client:${shareToken}` : (projectId || 'workspace')}`
+
+  const buildWelcome = () => ({
+    id: 'welcome',
+    role: 'assistant',
+    text:
+      starterMessage ??
+      (project
+        ? `I can summarise ${project.name} for you — progress, blockers, tasks, and updates from your workspace. What would you like to know?`
+        : 'Ask me about any project, task, milestone, or update in your Tusk workspace.'),
+    sources: project
+      ? [
+          { kind: 'Update', label: latestUpdateTitle(updates, project.id), meta: 'Latest' },
+          { kind: 'Workspace', label: `${project.client} project`, meta: hasBackend ? 'Live' : 'Demo' },
+        ]
+      : [{ kind: 'Workspace', label: hasBackend ? 'Tusk workspace' : 'Sample workspace data', meta: hasBackend ? 'Groq AI' : 'Demo' }],
+    time: 'Now',
+  })
+
+  const [messages, setMessages] = useState(() => {
+    try {
+      const raw = sessionStorage.getItem(storageKey)
+      if (raw) {
+        const parsed = JSON.parse(raw)
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed
+      }
+    } catch { /* ignore */ }
+    return [buildWelcome()]
+  })
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
   const scrollRef = useRef(null)
   const timerRef = useRef(null)
 
   useEffect(() => () => clearTimeout(timerRef.current), [])
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(storageKey, JSON.stringify(messages.slice(-50)))
+    } catch { /* ignore */ }
+  }, [messages, storageKey])
 
   useEffect(() => {
     const node = scrollRef.current
@@ -371,14 +513,30 @@ export function AssistantChat({ projectId, compact = false, starterMessage }) {
   const suggestions = useMemo(() => {
     if (project) {
       return [
+        'Did I push? Check my latest commits vs open tasks',
         `How is ${project.name.split(' ')[0]} progressing?`,
         'What is blocking this project?',
         'Summarise the latest GitHub activity',
-        'Which tasks are overdue?',
       ]
     }
-    return assistantPrompts
+    return ['Did I push? Check my latest commits vs open tasks', ...assistantPrompts.slice(0, 3)]
   }, [project])
+
+  const handleConfirmComplete = async (item) => {
+    if (!item?.taskId) return false
+    try {
+      if (shareToken && !getAuthToken()) {
+        await clientService.updateTask(shareToken, item.taskId, { status: 'Completed' })
+        toast('Task marked complete', 'success', item.title)
+        return true
+      }
+      await updateTask(item.taskId, { status: 'Completed' })
+      return true
+    } catch (err) {
+      toast('Could not mark complete', 'error', err.message)
+      return false
+    }
+  }
 
   const send = async (text) => {
     const value = (text ?? input).trim()
@@ -392,13 +550,15 @@ export function AssistantChat({ projectId, compact = false, starterMessage }) {
     setInput('')
     setLoading(true)
 
-    if (getAuthToken()) {
+    if (getAuthToken() || shareToken) {
       try {
-        const res = await assistantService.chat({
-          message: value,
-          projectId: projectId || null,
-          history: prior,
-        })
+        const res = shareToken && !getAuthToken()
+          ? await clientService.chat(shareToken, { message: value, history: prior })
+          : await assistantService.chat({
+              message: value,
+              projectId: projectId || null,
+              history: prior,
+            })
         setMessages((current) => [
           ...current,
           {
@@ -446,7 +606,10 @@ export function AssistantChat({ projectId, compact = false, starterMessage }) {
   const reset = () => {
     clearTimeout(timerRef.current)
     setLoading(false)
-    setMessages((current) => current.slice(0, 1))
+    try {
+      sessionStorage.removeItem(storageKey)
+    } catch { /* ignore */ }
+    setMessages([buildWelcome()])
   }
 
   return (
@@ -463,12 +626,39 @@ export function AssistantChat({ projectId, compact = false, starterMessage }) {
             </span>
           </span>
         </div>
-        <Button variant="ghost" size="sm" icon={SquarePen} onClick={reset}>New chat</Button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          {hasBackend && aiUsage ? (
+            <button
+              type="button"
+              className={`topbar-ai topbar-ai--sm ${
+                aiUsage.unlimited
+                  ? 'is-unlimited'
+                  : aiUsage.remaining === 0
+                    ? 'is-empty'
+                    : aiUsage.remaining <= 1
+                      ? 'is-low'
+                      : ''
+              }`}
+              onClick={() => navigate('/settings?tab=ai')}
+              title="Manage Groq API key in Settings"
+            >
+              <Sparkles size={12} aria-hidden="true" />
+              <span className="tabular">
+                {aiUsage.unlimited
+                  ? aiUsage.byok ? 'Own key · Unlimited' : 'Unlimited'
+                  : `${aiUsage.remaining}/${aiUsage.limit} left today`}
+              </span>
+            </button>
+          ) : null}
+          <Button variant="ghost" size="sm" icon={SquarePen} onClick={reset}>New chat</Button>
+        </div>
       </div>
 
       <div className="assistant__scroll" ref={scrollRef}>
         <div className="assistant__messages">
-          {messages.map((message) => <Message key={message.id} message={message} />)}
+          {messages.map((message) => (
+            <Message key={message.id} message={message} onConfirmTask={handleConfirmComplete} />
+          ))}
           {loading ? <Loading /> : null}
         </div>
       </div>
@@ -513,7 +703,23 @@ export function AssistantChat({ projectId, compact = false, starterMessage }) {
           </button>
         </form>
         <p className="assistant__disclaimer">
-          Demo assistant · answers are predefined mock responses using sample data. No AI model is connected.
+          {hasBackend ? (
+            aiUsage?.unlimited ? (
+              'Powered by Groq AI · Unlimited requests active.'
+            ) : aiUsage ? (
+              <>
+                Groq AI · <strong className="tabular">{aiUsage.remaining} of {aiUsage.limit}</strong> free requests left today.{' '}
+                <button type="button" className="link-btn" onClick={() => navigate('/settings?tab=ai')}>
+                  Add your own Groq key
+                </button>{' '}
+                for unlimited usage.
+              </>
+            ) : (
+              'Powered by Groq AI · Reads your workspace & connected GitHub repo.'
+            )
+          ) : (
+            'Demo assistant · answers are predefined mock responses using sample data. No AI model is connected.'
+          )}
         </p>
       </div>
     </div>

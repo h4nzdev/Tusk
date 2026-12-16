@@ -25,8 +25,8 @@ export function clearAuthToken() {
   setAuthToken('')
 }
 
-export async function apiRequest(path, { method = 'GET', body, auth = true, signal } = {}) {
-  const headers = { Accept: 'application/json' }
+export async function apiRequest(path, { method = 'GET', body, auth = true, signal, headers: extraHeaders } = {}) {
+  const headers = { Accept: 'application/json', ...(extraHeaders || {}) }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   if (auth) {
     const token = getAuthToken()

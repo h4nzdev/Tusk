@@ -4,6 +4,7 @@ import bcrypt from 'bcryptjs';
 const userSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true },
+    username: { type: String, default: '', lowercase: true, trim: true, index: true },
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
     password: { type: String, required: true, minlength: 6, select: false },
     role: { type: String, enum: ['developer', 'client', 'admin'], default: 'developer' },
@@ -15,6 +16,11 @@ const userSchema = new mongoose.Schema(
     avatar: { type: String, default: '' },
     aiUsageDate: { type: String, default: '' },
     aiUsageCount: { type: Number, default: 0 },
+    groqApiKey: { type: String, default: '', select: false },
+    groqKeyConfigured: { type: Boolean, default: false },
+    emailNotifications: { type: Boolean, default: true },
+    passcodeHash: { type: String, default: '', select: false },
+    passcodeEnabled: { type: Boolean, default: false },
   },
   { timestamps: true },
 );
@@ -30,9 +36,15 @@ userSchema.methods.comparePassword = function comparePassword(candidate) {
 };
 
 userSchema.methods.toSafeObject = function toSafeObject() {
+  const today = new Date().toISOString().slice(0, 10);
+  const limit = Math.max(1, Number(process.env.AI_DAILY_LIMIT || 5));
+  const used = this.aiUsageDate === today ? Number(this.aiUsageCount || 0) : 0;
+  const byok = Boolean(this.groqKeyConfigured);
+  const unlimited = byok || this.role === 'admin';
   return {
     id: this._id.toString(),
     name: this.name,
+    username: this.username || '',
     email: this.email,
     role: this.role,
     plan: this.plan,
@@ -40,6 +52,16 @@ userSchema.methods.toSafeObject = function toSafeObject() {
     githubUsername: this.githubUsername || '',
     githubConnected: Boolean(this.githubUsername),
     googleConnected: Boolean(this.googleId),
+    groqKeyConfigured: byok,
+    emailNotifications: this.emailNotifications !== false,
+    passcodeEnabled: Boolean(this.passcodeEnabled),
+    aiUsage: {
+      used: unlimited ? used : Math.min(used, limit),
+      limit: unlimited ? null : limit,
+      remaining: unlimited ? null : Math.max(0, limit - used),
+      byok,
+      unlimited,
+    },
     avatar: this.avatar || '',
     createdAt: this.createdAt,
   };

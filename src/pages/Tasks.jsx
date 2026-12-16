@@ -82,7 +82,7 @@ function BoardCard({ task, project, onOpen, onStatusChange }) {
 
 export function Tasks() {
   const { tasks, projects, updateTask, profile } = useApp()
-  const { query, navigate } = useRouter()
+  const { query, navigate, setQuery } = useRouter()
   const [search, setSearch] = useState(query.search ?? '')
   const [projectFilter, setProjectFilter] = useState(query.project ?? 'all')
   const [statusFilter, setStatusFilter] = useState(
@@ -93,8 +93,10 @@ export function Tasks() {
         : 'All',
   )
   const [priorityFilter, setPriorityFilter] = useState('All')
-  const [view, setView] = useState('list')
+  const view = query.view === 'board' ? 'board' : 'list'
+  const setView = (next) => setQuery({ view: next })
   const [dialogOpen, setDialogOpen] = useState(false)
+  const [dialogProjectId, setDialogProjectId] = useState(null)
   const [editing, setEditing] = useState(null)
   const [dragOver, setDragOver] = useState(null)
   const [boardZoom, setBoardZoom] = useState(1)
@@ -183,8 +185,9 @@ export function Tasks() {
     overdue: filtered.filter((task) => isOverdue(task.due, task.status)).length,
   }
 
-  const openNew = () => {
+  const openNew = (projectId = null) => {
     setEditing(null)
+    setDialogProjectId(typeof projectId === 'string' ? projectId : null)
     setDialogOpen(true)
   }
   const openTask = (task) => {
@@ -298,69 +301,146 @@ export function Tasks() {
       </div>
 
       {filtered.length === 0 ? (
-        <EmptyState
-          icon={CircleCheck}
-          title={tasks.length === 0 ? 'No tasks yet' : 'No tasks match'}
-          description={tasks.length === 0 ? 'Create a project first, then add your first task.' : 'Try clearing the filters or search for something else.'}
-          action={tasks.length === 0 ? (<Button variant="primary" onClick={() => navigate('/projects')}>Create a project</Button>) : (<Button variant="secondary" onClick={clearFilters}>Clear filters</Button>)}
-        />
+        tasks.length === 0 && projects.length > 0 ? (
+          <section className="tasks-empty-card" aria-label="Select a project to add tasks">
+            <div className="tasks-empty-card__head">
+              <div className="empty-state__icon" aria-hidden="true">
+                <CircleCheck size={22} />
+              </div>
+              <h2 className="empty-state__title">No tasks yet</h2>
+              <p className="empty-state__desc">
+                Select a project below to add your first task.
+              </p>
+            </div>
+            <ul className="tasks-empty-projects">
+              {projects.map((project) => {
+                const isSelected = projectFilter === project.id
+                const initials = (project.name || 'PR').slice(0, 2).toUpperCase()
+                const milestoneCount = Array.isArray(project.milestones) ? project.milestones.length : 0
+                return (
+                  <li key={project.id} className={`tasks-empty-proj ${isSelected ? 'is-selected' : ''}`}>
+                    <button
+                      type="button"
+                      className="tasks-empty-proj__select"
+                      onClick={() => setProjectFilter(isSelected ? 'all' : project.id)}
+                      aria-pressed={isSelected}
+                    >
+                      <span className="tasks-empty-proj__mark" aria-hidden="true">
+                        {project.logo ? <img src={project.logo} alt="" /> : initials}
+                      </span>
+                      <span className="tasks-empty-proj__body">
+                        <span className="tasks-empty-proj__title-row">
+                          <span className="tasks-empty-proj__name">{project.name}</span>
+                          {project.category ? <Badge tone="blue">{project.category}</Badge> : null}
+                        </span>
+                        <span className="tasks-empty-proj__meta">
+                          {[
+                            project.client || null,
+                            `${milestoneCount} ${milestoneCount === 1 ? 'milestone' : 'milestones'}`,
+                          ].filter(Boolean).join(' · ')}
+                        </span>
+                      </span>
+                    </button>
+                    <Button variant="primary" size="sm" icon={Plus} onClick={() => openNew(project.id)}>
+                      Add task
+                    </Button>
+                  </li>
+                )
+              })}
+            </ul>
+          </section>
+        ) : (
+          <EmptyState
+            icon={CircleCheck}
+            title={tasks.length === 0 ? 'No tasks yet' : 'No tasks match'}
+            description={
+              tasks.length === 0
+                ? 'Create a project first, then add your first task.'
+                : 'Try clearing the filters or add a task to this project.'
+            }
+            action={
+              tasks.length === 0 ? (
+                <Button variant="primary" onClick={() => navigate('/projects/new')}>Create a project</Button>
+              ) : (
+                <div className="tasks-empty-actions">
+                  {projectFilter !== 'all' ? (
+                    <Button variant="primary" icon={Plus} onClick={() => openNew(projectFilter)}>Add task</Button>
+                  ) : null}
+                  <Button variant="secondary" onClick={clearFilters}>Clear filters</Button>
+                </div>
+              )
+            }
+          />
+        )
       ) : view === 'list' ? (
-        <div className="task-groups">
+        <div className="task-groups" style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
           {(() => {
-            const multiProject = projects.length > 1
-            const knownPairs = new Set()
-            const groups = []
-            for (const project of projects) {
+            const visibleProjects = projects.filter((p) => filtered.some((t) => t.projectId === p.id))
+            const orphanTasks = filtered.filter((t) => !projects.some((p) => p.id === t.projectId))
+            const sections = [
+              ...visibleProjects.map((project) => ({ project, items: filtered.filter((t) => t.projectId === project.id) })),
+              ...(orphanTasks.length ? [{ project: { id: '__other__', name: 'Other tasks', client: '', milestones: [] }, items: orphanTasks }] : []),
+            ]
+            return sections.map(({ project, items: projectTasks }) => {
               const list = Array.isArray(project.milestones) ? project.milestones : []
+              const knownIds = new Set(list.map((m) => m.id))
+              const groups = []
               for (const m of list) {
-                const key = `${project.id}:${m.id}`
-                knownPairs.add(key)
-                const items = sortByDue(filtered.filter((t) => t.projectId === project.id && t.milestoneId === m.id))
-                if (items.length) {
-                  groups.push({
-                    key,
-                    title: multiProject ? `${m.label} · ${project.name}` : m.label,
-                    tone: m.done ? 'green' : 'blue',
-                    items,
-                  })
+                const mItems = sortByDue(projectTasks.filter((t) => t.milestoneId === m.id))
+                if (mItems.length) {
+                  groups.push({ key: `${project.id}:${m.id}`, title: m.label, tone: m.done ? 'green' : 'blue', items: mItems })
                 }
               }
-            }
-            const general = sortByDue(
-              filtered.filter((t) => !t.milestoneId || !knownPairs.has(`${t.projectId}:${t.milestoneId}`)),
-            )
-            if (general.length) {
-              groups.push({ key: '__general__', title: 'General', tone: 'gray', items: general })
-            }
-            return groups.map((group) => (
-              <section className="task-group" key={group.key}>
-                <header className="task-group__head">
-                  <span className={`status-dot status-dot--${group.tone}`} aria-hidden="true" />
-                  <h2 className="task-group__title">{group.title}</h2>
-                  <span className="task-group__count">{group.items.length}</span>
-                </header>
-                <div className="task-group__rows">
-                  <AnimatePresence initial={false}>
-                    {group.items.map((task) => (
-                      <motion.div
-                        key={task.id}
-                        layout
-                        initial={{ opacity: 0, y: 6 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, scale: 0.99 }}
-                      >
-                        <TaskRow
-                          task={task}
-                          project={projects.find((project) => project.id === task.projectId)}
-                          onOpen={openTask}
-                          onStatusChange={changeStatus}
-                        />
-                      </motion.div>
-                    ))}
-                  </AnimatePresence>
+              const general = sortByDue(projectTasks.filter((t) => !t.milestoneId || !knownIds.has(t.milestoneId)))
+              if (general.length) {
+                groups.push({ key: `${project.id}:__general__`, title: 'General', tone: 'gray', items: general })
+              }
+              return (
+                <div key={project.id} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingBottom: 6, borderBottom: '1px solid var(--border)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)' }}>{project.name}</span>
+                      {project.client ? <span className="muted" style={{ fontSize: 12.5 }}>· {project.client}</span> : null}
+                      <Badge tone="blue">{projectTasks.length}</Badge>
+                    </div>
+                    {project.id !== '__other__' ? (
+                      <Button variant="ghost" size="sm" icon={Plus} onClick={() => openNew(project.id)}>
+                        Add task
+                      </Button>
+                    ) : null}
+                  </div>
+                  {groups.map((group) => (
+                    <section className="task-group" key={group.key}>
+                      <header className="task-group__head">
+                        <span className={`status-dot status-dot--${group.tone}`} aria-hidden="true" />
+                        <h2 className="task-group__title">{group.title}</h2>
+                        <span className="task-group__count">{group.items.length}</span>
+                      </header>
+                      <div className="task-group__rows">
+                        <AnimatePresence initial={false}>
+                          {group.items.map((task) => (
+                            <motion.div
+                              key={task.id}
+                              layout
+                              initial={{ opacity: 0, y: 6 }}
+                              animate={{ opacity: 1, y: 0 }}
+                              exit={{ opacity: 0, scale: 0.99 }}
+                            >
+                              <TaskRow
+                                task={task}
+                                project={projects.find((item) => item.id === task.projectId)}
+                                onOpen={openTask}
+                                onStatusChange={changeStatus}
+                              />
+                            </motion.div>
+                          ))}
+                        </AnimatePresence>
+                      </div>
+                    </section>
+                  ))}
                 </div>
-              </section>
-            ))
+              )
+            })
           })()}
         </div>
       ) : (
@@ -388,46 +468,90 @@ export function Tasks() {
           ) : null}
           <div
             className="board-viewport"
-            style={{ transform: `translate(${boardPan.x}px, ${boardPan.y}px) scale(${boardZoom})` }}
+            style={{ transform: `translate(${boardPan.x}px, ${boardPan.y}px) scale(${boardZoom})`, display: 'flex', flexDirection: 'column', gap: 28 }}
           >
-            <div className="board">
-              {taskStatuses.map((status) => {
-                const group = sortByDue(filtered.filter((task) => task.status === status))
-                return (
-                  <section
-                    key={status}
-                    className={`board-col ${dragOver === status ? 'is-drag-over' : ''}`}
-                    onDragOver={(event) => {
-                      event.preventDefault()
-                      setDragOver(status)
+            {(() => {
+              const visibleProjects = projects.filter((p) => filtered.some((t) => t.projectId === p.id))
+              const orphanTasks = filtered.filter((t) => !projects.some((p) => p.id === t.projectId))
+              const lanes = [
+                ...visibleProjects.map((project) => ({
+                  project,
+                  items: filtered.filter((t) => t.projectId === project.id),
+                })),
+                ...(orphanTasks.length
+                  ? [{ project: { id: '__other__', name: 'Other tasks', client: '' }, items: orphanTasks }]
+                  : []),
+              ]
+              return lanes.map(({ project, items: projectTasks }) => (
+                <div key={project.id} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 10,
+                      alignSelf: 'flex-start',
+                      padding: '6px 12px',
+                      borderRadius: 999,
+                      background: 'var(--surface)',
+                      border: '1px solid var(--border)',
+                      boxShadow: 'var(--shadow-sm)',
                     }}
-                    onDragLeave={() => setDragOver((current) => (current === status ? null : current))}
-                    onDrop={drop(status)}
-                    aria-label={`${status} column`}
                   >
-                    <header className="board-col__head">
-                      <span className={`status-dot status-dot--${STATUS_TONE[status]}`} aria-hidden="true" />
-                      <h2 className="board-col__title">{status}</h2>
-                      <span className="board-col__count">{group.length}</span>
-                    </header>
-                    <div className="board-col__body">
-                      {group.map((task) => (
-                        <BoardCard
-                          key={task.id}
-                          task={task}
-                          project={projects.find((project) => project.id === task.projectId)}
-                          onOpen={openTask}
-                          onStatusChange={changeStatus}
-                        />
-                      ))}
-                      {group.length === 0 ? (
-                        <p className="board-col__empty">Drop a task here</p>
-                      ) : null}
-                    </div>
-                  </section>
-                )
-              })}
-            </div>
+                    <span style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--text-primary)' }}>{project.name}</span>
+                    {project.client ? <span className="muted" style={{ fontSize: 12 }}>· {project.client}</span> : null}
+                    <Badge tone="blue">{projectTasks.length}</Badge>
+                    {project.id !== '__other__' ? (
+                      <button
+                        type="button"
+                        className="milestone__add-task"
+                        onClick={() => openNew(project.id)}
+                      >
+                        <Plus size={11} aria-hidden="true" /> Add task
+                      </button>
+                    ) : null}
+                  </div>
+                  <div className="board">
+                    {taskStatuses.map((status) => {
+                      const colKey = `${project.id}:${status}`
+                      const group = sortByDue(projectTasks.filter((task) => task.status === status))
+                      return (
+                        <section
+                          key={colKey}
+                          className={`board-col ${dragOver === colKey ? 'is-drag-over' : ''}`}
+                          onDragOver={(event) => {
+                            event.preventDefault()
+                            setDragOver(colKey)
+                          }}
+                          onDragLeave={() => setDragOver((current) => (current === colKey ? null : current))}
+                          onDrop={drop(status)}
+                          aria-label={`${project.name} ${status} column`}
+                        >
+                          <header className="board-col__head">
+                            <span className={`status-dot status-dot--${STATUS_TONE[status]}`} aria-hidden="true" />
+                            <h2 className="board-col__title">{status}</h2>
+                            <span className="board-col__count">{group.length}</span>
+                          </header>
+                          <div className="board-col__body">
+                            {group.map((task) => (
+                              <BoardCard
+                                key={task.id}
+                                task={task}
+                                project={projects.find((item) => item.id === task.projectId)}
+                                onOpen={openTask}
+                                onStatusChange={changeStatus}
+                              />
+                            ))}
+                            {group.length === 0 ? (
+                              <p className="board-col__empty">Drop a task here</p>
+                            ) : null}
+                          </div>
+                        </section>
+                      )
+                    })}
+                  </div>
+                </div>
+              ))
+            })()}
           </div>
 
           <div className="board-controls" role="toolbar" aria-label="Board workspace controls">
@@ -488,9 +612,15 @@ export function Tasks() {
 
       <TaskDialog
         open={dialogOpen}
-        onClose={() => setDialogOpen(false)}
+        onClose={() => {
+          setDialogOpen(false)
+          setDialogProjectId(null)
+        }}
         task={editing}
-        defaultProjectId={projectFilter === 'all' ? (query.project ?? tasks[0]?.projectId) : projectFilter}
+        defaultProjectId={
+          dialogProjectId ??
+          (projectFilter === 'all' ? (query.project ?? tasks[0]?.projectId ?? projects[0]?.id) : projectFilter)
+        }
       />
     </div>
   )

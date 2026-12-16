@@ -111,10 +111,12 @@ function readWeekStreak(userKey) {
 }
 
 export function Overview() {
-  const { projects, tasks, updates, profile, session, updateTask } = useApp()
+  const { projects, tasks, updates, profile, session, updateTask, toggleMilestone, hasPaidPlan, toast } = useApp()
   const { navigate } = useRouter()
   const [taskOpen, setTaskOpen] = useState(false)
   const [editingTask, setEditingTask] = useState(null)
+  const [taskProjectId, setTaskProjectId] = useState(null)
+  const [taskMilestoneId, setTaskMilestoneId] = useState('')
   const streakUser = String(session?.id || session?.email || profile?.email || '').trim().toLowerCase()
   const streak = useMemo(() => readWeekStreak(streakUser), [streakUser])
   const rootRef = useRef(null)
@@ -539,7 +541,17 @@ export function Overview() {
         </p>
       </section>
 
-      <TaskDialog open={taskOpen} onClose={closeDialog} task={editingTask} defaultProjectId={focusProject?.id} />
+      <TaskDialog
+        open={taskOpen}
+        onClose={() => {
+          closeDialog()
+          setTaskProjectId(null)
+          setTaskMilestoneId('')
+        }}
+        task={editingTask}
+        defaultProjectId={taskProjectId ?? focusProject?.id}
+        defaultMilestoneId={taskMilestoneId}
+      />
     </div>
   )
 }

@@ -3,8 +3,10 @@ import {
   authService,
   bugService,
   clearAuthToken,
+  createTuskSocket,
   getAuthToken,
   messageService,
+  notificationService,
   paymentService,
   projectService,
   setAuthToken,
@@ -82,10 +84,28 @@ export function mapApiProject(doc, prev) {
     : prev?.milestones ?? []
   const doneCount = milestones.filter((m) => m.done).length
   const progress = milestones.length ? Math.round((doneCount / milestones.length) * 100) : (prev?.progress ?? 0)
+  const ownerObj = doc.owner && typeof doc.owner === 'object' ? doc.owner : null
+  const ownerId = toId(doc.owner)
+  const collaborators = Array.isArray(doc.collaborators)
+    ? doc.collaborators
+        .filter((c) => c && typeof c === 'object')
+        .map((c) => ({
+          id: toId(c._id || c.id),
+          name: c.name || 'Developer',
+          email: c.email || '',
+          username: c.username || '',
+        }))
+    : (prev?.collaborators ?? [])
   return {
     id,
+    ownerId,
+    ownerInfo: ownerObj
+      ? { id: ownerId, name: ownerObj.name || 'Owner', email: ownerObj.email || '', username: ownerObj.username || '' }
+      : (prev?.ownerInfo ?? null),
+    collaborators,
     name: doc.name ?? prev?.name ?? '',
     client: doc.clientName ?? doc.client ?? prev?.client ?? '',
+    clientEmail: doc.clientEmail ?? prev?.clientEmail ?? '',
     category: prev?.category || 'Web app',
     logo: prev?.logo || '',
     description: doc.description ?? prev?.description ?? '',
@@ -103,6 +123,7 @@ export function mapApiProject(doc, prev) {
     progress,
     lastActivity: doc.updatedAt ? formatDueDate(doc.updatedAt) : 'Just now',
     notes: prev?.notes || '',
+    shareViewOnly: doc.shareViewOnly !== undefined ? Boolean(doc.shareViewOnly) : (prev?.shareViewOnly ?? true),
     milestones,
   }
 }
@@ -115,11 +136,11 @@ export function mapApiSharing(doc, prev) {
     enabled: Boolean(doc.shareEnabled),
     token,
     link: token ? `${origin}/client/${token}` : `${origin}/client/${id}`,
-    passcode: prev?.passcode ?? false,
-    passcodeValue: prev?.passcodeValue ?? '',
+    passcode: doc.sharePasscodeEnabled !== undefined ? Boolean(doc.sharePasscodeEnabled) : (prev?.passcode ?? false),
+    passcodeValue: doc.sharePasscode !== undefined ? String(doc.sharePasscode || '') : (prev?.passcodeValue ?? ''),
     expires: prev?.expires ?? '30 days',
     clientAccount: prev?.clientAccount ?? false,
-    viewOnly: prev?.viewOnly ?? true,
+    viewOnly: doc.shareViewOnly !== undefined ? Boolean(doc.shareViewOnly) : (prev?.viewOnly ?? true),
     revoked: !doc.shareEnabled && Boolean(prev?.revoked),
   }
 }
@@ -169,6 +190,34 @@ export function mapApiMessage(doc) {
     senderRole: doc.senderRole === 'client' ? 'client' : 'developer',
     senderName: doc.senderName || (doc.senderRole === 'client' ? 'Client' : 'Developer'),
     text: doc.text || '',
+    createdAt: doc.createdAt || new Date().toISOString(),
+  }
+}
+
+function formatNotifTime(iso) {
+  if (!iso) return 'Just now'
+  const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000))
+  if (diffSec < 60) return 'Just now'
+  const mins = Math.floor(diffSec / 60)
+  if (mins < 60) return `${mins}m ago`
+  const hrs = Math.floor(mins / 60)
+  if (hrs < 24) return `${hrs}h ago`
+  const days = Math.floor(hrs / 24)
+  if (days < 7) return `${days}d ago`
+  return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+}
+
+function mapApiNotification(doc) {
+  return {
+    id: toId(doc._id || doc.id),
+    projectId: toId(doc.project || doc.projectId),
+    type: doc.type || 'system',
+    tone: doc.tone || 'blue',
+    title: doc.title || 'Notification',
+    body: doc.body || '',
+    href: doc.href || '/overview',
+    read: Boolean(doc.read),
+    time: formatNotifTime(doc.createdAt),
     createdAt: doc.createdAt || new Date().toISOString(),
   }
 }
@@ -302,11 +351,25 @@ export function AppProvider({ children }) {
   const [allAccounts, setAllAccounts] = useState(() => readAccounts())
   const [allPurchases, setAllPurchases] = useState(() => readPurchases())
   const [allBugReports, setAllBugReports] = useState(() => readBugReports())
+  const [aiUsage, setAiUsage] = useState(() => session?.aiUsage ?? null)
+  const [mailStatus, setMailStatus] = useState({ configured: false, provider: 'none' })
+  const [pinUnlocked, setPinUnlocked] = useState(() => {
+    if (typeof window === 'undefined') return false
+    if (/oauth_token=/.test(window.location.hash || '')) return false
+    const key = session?.id || session?.email
+    if (!key) return false
+    try {
+      return sessionStorage.getItem(`tusk-pin-unlocked:${key}`) === '1'
+    } catch {
+      return false
+    }
+  })
   const timers = useRef(new Map())
   const hydratedFor = useRef(null)
   const deletedTasksRef = useRef([])
 
   const hasPaidPlan = useMemo(() => {
+    if (getAuthToken()) return session?.plan === 'paid'
     if (session?.plan === 'paid') return true
     const email = normalizeEmail(session?.email)
     if (!email) return false
@@ -323,6 +386,14 @@ export function AppProvider({ children }) {
       /* storage can be unavailable in private mode */
     }
   }, [theme])
+
+  useEffect(() => {
+    const onUsage = (event) => {
+      if (event.detail) setAiUsage(event.detail)
+    }
+    window.addEventListener('tusk:ai-usage', onUsage)
+    return () => window.removeEventListener('tusk:ai-usage', onUsage)
+  }, [])
 
   useEffect(() => {
     const pending = timers.current
@@ -589,10 +660,11 @@ export function AppProvider({ children }) {
     const cachedTasks = new Map((cached.tasks || []).map((t) => [t.id, t]))
     const cachedUpdates = new Map((cached.updates || []).map((u) => [u.id, u]))
 
-    const [projRes, taskRes, updateRes] = await Promise.all([
+    const [projRes, taskRes, updateRes, notifRes] = await Promise.all([
       projectService.list(),
       taskService.list(),
       updateService.list(),
+      notificationService.list().catch(() => ({ notifications: [] })),
     ])
 
     const rawProjects = Array.isArray(projRes?.projects) ? projRes.projects : []
@@ -623,7 +695,8 @@ export function AppProvider({ children }) {
     setTasks(mappedTasks)
     setUpdates(mappedUpdates)
     setMessages(msgLists.flat())
-    setNotifications(Array.isArray(cached.notifications) ? cached.notifications : [])
+    const apiNotifs = Array.isArray(notifRes?.notifications) ? notifRes.notifications.map(mapApiNotification) : null
+    setNotifications(apiNotifs ?? (Array.isArray(cached.notifications) ? cached.notifications : []))
     setProfile(userToProfile(user))
     hydratedFor.current = email
 
@@ -643,6 +716,12 @@ export function AppProvider({ children }) {
       const match = hash.match(/oauth_token=([^&]+)/)
       if (match?.[1]) {
         setAuthToken(decodeURIComponent(match[1]))
+        try {
+          Object.keys(sessionStorage).forEach((k) => {
+            if (k.startsWith('tusk-pin-unlocked:')) sessionStorage.removeItem(k)
+          })
+        } catch { /* ignore */ }
+        setPinUnlocked(false)
         window.history.replaceState({}, '', `${window.location.pathname}${window.location.search}`)
       }
       const params = new URLSearchParams(window.location.search)
@@ -690,18 +769,33 @@ export function AppProvider({ children }) {
           id: user.id,
           email: normalizeEmail(user.email),
           name: user.name,
+          username: user.username || '',
           role: user.role,
           plan: user.plan,
+          groqKeyConfigured: Boolean(user.groqKeyConfigured),
+          emailNotifications: user.emailNotifications !== false,
+          passcodeEnabled: Boolean(user.passcodeEnabled),
+          aiUsage: user.aiUsage ?? null,
           signedInAt: session?.signedInAt || new Date().toISOString(),
         }
         writeJSON(SESSION_KEY, nextSession)
         setSession(nextSession)
+        try {
+          const pinKey = nextSession.id || nextSession.email
+          setPinUnlocked(Boolean(pinKey && sessionStorage.getItem(`tusk-pin-unlocked:${pinKey}`) === '1'))
+        } catch {
+          setPinUnlocked(false)
+        }
+        if (user.aiUsage) setAiUsage(user.aiUsage)
+        if (res.mail) setMailStatus(res.mail)
         await loadBackendWorkspace(user)
 
         if (typeof window !== 'undefined') {
-          const params = new URLSearchParams(window.location.search)
-          const paymentStatus = params.get('payment')
-          const purchaseId = params.get('purchase')
+          const searchParams = new URLSearchParams(window.location.search)
+          const hashQuery = (window.location.hash || '').split('?')[1] || ''
+          const hashParams = new URLSearchParams(hashQuery)
+          const paymentStatus = searchParams.get('payment') || hashParams.get('payment')
+          const purchaseId = searchParams.get('purchase') || hashParams.get('purchase')
           if (paymentStatus) {
             if (paymentStatus === 'success' && purchaseId) {
               try {
@@ -710,9 +804,10 @@ export function AppProvider({ children }) {
                   const upgraded = { ...nextSession, plan: 'paid' }
                   writeJSON(SESSION_KEY, upgraded)
                   setSession(upgraded)
+                  window.dispatchEvent(new CustomEvent('tusk:payment-unlocked'))
                   toast('Payment confirmed!', 'success', 'Tusk Complete is now unlocked.')
                 } else {
-                  toast('Payment pending', 'neutral', 'We will unlock Tusk Complete as soon as PayMongo confirms.')
+                  toast('Payment pending', 'neutral', 'We will unlock Tusk Complete as soon as Xendit confirms.')
                 }
               } catch (err) {
                 toast('Could not verify payment', 'error', err.message)
@@ -720,10 +815,19 @@ export function AppProvider({ children }) {
             } else if (paymentStatus === 'cancelled') {
               toast('Payment cancelled', 'neutral', 'You can upgrade anytime.')
             }
-            params.delete('payment')
-            params.delete('purchase')
-            const clean = params.toString()
-            window.history.replaceState({}, '', `${window.location.pathname}${clean ? `?${clean}` : ''}`)
+            searchParams.delete('payment')
+            searchParams.delete('purchase')
+            hashParams.delete('payment')
+            hashParams.delete('purchase')
+            const cleanSearch = searchParams.toString()
+            const hashPath = (window.location.hash || '#/overview').split('?')[0]
+            const cleanHashQuery = hashParams.toString()
+            const cleanHash = cleanHashQuery ? `${hashPath}?${cleanHashQuery}` : hashPath
+            window.history.replaceState(
+              {},
+              '',
+              `${window.location.pathname}${cleanSearch ? `?${cleanSearch}` : ''}${cleanHash}`,
+            )
           }
         }
       } catch (err) {
@@ -828,17 +932,29 @@ export function AppProvider({ children }) {
       try {
         const res = await authService.login({ email: cleanEmail, password })
         setAuthToken(res.token)
+        try {
+          Object.keys(sessionStorage).forEach((k) => {
+            if (k.startsWith('tusk-pin-unlocked:')) sessionStorage.removeItem(k)
+          })
+        } catch { /* ignore */ }
+        setPinUnlocked(false)
         const user = res.user
         const nextSession = {
           id: user.id,
           email: normalizeEmail(user.email),
           name: user.name,
+          username: user.username || '',
           role: user.role,
           plan: user.plan,
+          groqKeyConfigured: Boolean(user.groqKeyConfigured),
+          emailNotifications: user.emailNotifications !== false,
+          passcodeEnabled: Boolean(user.passcodeEnabled),
+          aiUsage: user.aiUsage ?? null,
           signedInAt: new Date().toISOString(),
         }
         writeJSON(SESSION_KEY, nextSession)
         setSession(nextSession)
+        if (user.aiUsage) setAiUsage(user.aiUsage)
         setProfile(userToProfile(user))
         await loadBackendWorkspace(user)
         toast('Welcome back', 'success', user.name)
@@ -867,6 +983,12 @@ export function AppProvider({ children }) {
   const logout = useCallback(() => {
     clearAuthToken()
     writeJSON(SESSION_KEY, null)
+    try {
+      Object.keys(sessionStorage).forEach((k) => {
+        if (k.startsWith('tusk-pin-unlocked:')) sessionStorage.removeItem(k)
+      })
+    } catch { /* ignore */ }
+    setPinUnlocked(false)
     setSession(null)
     setProfile(null)
     hydratedFor.current = null
@@ -1067,9 +1189,11 @@ export function AppProvider({ children }) {
           const res = await projectService.create({
             name: values.name.trim(),
             clientName: values.client.trim(),
+            clientEmail: (values.clientEmail || '').trim(),
             description: (values.description || '').trim(),
             status: 'Planning',
             repoUrl: values.repo || '',
+            repoSummary: values.repoSummary || '',
           })
           let doc = res.project
           const initialMilestones = Array.isArray(values.milestones)
@@ -1190,6 +1314,174 @@ export function AppProvider({ children }) {
       )
       toast(clean ? 'Repository linked' : 'Repository unlinked', 'success', clean || undefined)
       return true
+    },
+    [toast],
+  )
+
+  const updateProjectClientEmail = useCallback(
+    async (projectId, clientEmail) => {
+      const clean = String(clientEmail || '').trim().toLowerCase()
+      if (getAuthToken()) {
+        try {
+          const res = await projectService.update(projectId, { clientEmail: clean })
+          setProjects((current) =>
+            current.map((p) => (p.id === projectId ? mapApiProject(res.project, p) : p)),
+          )
+          toast(
+            clean ? 'Client email saved' : 'Client email removed',
+            'success',
+            clean ? `Updates, milestones & messages will notify ${clean}.` : 'Client email alerts disabled for this project.',
+          )
+          return true
+        } catch (err) {
+          toast('Could not save client email', 'error', err.message)
+          return false
+        }
+      }
+      setProjects((current) => current.map((p) => (p.id === projectId ? { ...p, clientEmail: clean } : p)))
+      toast('Client email saved', 'success')
+      return true
+    },
+    [toast],
+  )
+
+  const saveUsername = useCallback(
+    async (username) => {
+      const clean = String(username || '').trim().replace(/^@+/, '').toLowerCase()
+      if (!/^[a-z0-9._-]{3,24}$/.test(clean)) {
+        return { error: 'Use 3–24 characters: letters, numbers, dots, underscores, or hyphens.' }
+      }
+      if (getAuthToken()) {
+        try {
+          const res = await authService.setUsername(clean)
+          const updatedUsername = res?.user?.username || clean
+          setSession((prev) => {
+            const next = prev ? { ...prev, username: updatedUsername } : prev
+            if (next) writeJSON(SESSION_KEY, next)
+            return next
+          })
+          toast('Username saved', 'success', `Teammates can now invite you as @${updatedUsername}.`)
+          return { username: updatedUsername }
+        } catch (err) {
+          return { error: err.message }
+        }
+      }
+      setSession((prev) => {
+        const next = prev ? { ...prev, username: clean } : prev
+        if (next) writeJSON(SESSION_KEY, next)
+        return next
+      })
+      toast('Username saved', 'success', `@${clean}`)
+      return { username: clean }
+    },
+    [toast],
+  )
+
+  const savePasscode = useCallback(
+    async (passcode) => {
+      const pin = String(passcode || '').trim()
+      if (!/^\d{4,6}$/.test(pin)) {
+        return { error: 'Passcode must be 4 to 6 digits (numbers only).' }
+      }
+      if (!getAuthToken()) return { error: 'Sign in with a backend account to set a passcode.' }
+      try {
+        const res = await authService.setPasscode(pin)
+        setSession((prev) => {
+          const next = prev ? { ...prev, passcodeEnabled: true } : prev
+          if (next) writeJSON(SESSION_KEY, next)
+          return next
+        })
+        const pinKey = res?.user?.id || session?.id || session?.email
+        try {
+          if (pinKey) sessionStorage.setItem(`tusk-pin-unlocked:${pinKey}`, '1')
+        } catch { /* ignore */ }
+        setPinUnlocked(true)
+        toast('Passcode saved', 'success', 'Your workspace is now protected by your PIN.')
+        return { ok: true }
+      } catch (err) {
+        return { error: err.message }
+      }
+    },
+    [session?.id, session?.email, toast],
+  )
+
+  const verifyPasscode = useCallback(async (passcode) => {
+    const pin = String(passcode || '').trim()
+    if (!/^\d{4,6}$/.test(pin)) return { error: 'Enter your 4 to 6 digit passcode.' }
+    try {
+      await authService.verifyPasscode(pin)
+      const pinKey = session?.id || session?.email
+      try {
+        if (pinKey) sessionStorage.setItem(`tusk-pin-unlocked:${pinKey}`, '1')
+      } catch { /* ignore */ }
+      setPinUnlocked(true)
+      return { ok: true }
+    } catch (err) {
+      return { error: err.message }
+    }
+  }, [session?.id, session?.email])
+
+  const removePasscode = useCallback(
+    async (passcode) => {
+      if (!getAuthToken()) return { error: 'Sign in first.' }
+      try {
+        await authService.removePasscode(passcode)
+        setSession((prev) => {
+          const next = prev ? { ...prev, passcodeEnabled: false } : prev
+          if (next) writeJSON(SESSION_KEY, next)
+          return next
+        })
+        try {
+          Object.keys(sessionStorage).forEach((k) => {
+            if (k.startsWith('tusk-pin-unlocked:')) sessionStorage.removeItem(k)
+          })
+        } catch { /* ignore */ }
+        setPinUnlocked(false)
+        toast('Passcode removed', 'neutral', 'Login PIN lock has been turned off.')
+        return { ok: true }
+      } catch (err) {
+        return { error: err.message }
+      }
+    },
+    [toast],
+  )
+
+  const inviteCollaborator = useCallback(
+    async (projectId, identifier) => {
+      const clean = String(identifier || '').trim()
+      if (!clean) return { error: 'Enter a developer @username or email.' }
+      if (!getAuthToken()) return { error: 'Sign in with a backend account to invite collaborators.' }
+      try {
+        const res = await projectService.inviteCollaborator(projectId, clean)
+        if (res?.project) {
+          setProjects((current) =>
+            current.map((p) => (p.id === projectId ? mapApiProject(res.project, p) : p)),
+          )
+        }
+        const label = res?.invited?.username ? `@${res.invited.username}` : (res?.invited?.name || clean)
+        toast('Developer invited', 'success', `${label} now has access to this project.`)
+        return { ok: true }
+      } catch (err) {
+        return { error: err.message }
+      }
+    },
+    [toast],
+  )
+
+  const removeCollaborator = useCallback(
+    async (projectId, userId) => {
+      if (!getAuthToken()) return
+      try {
+        const res = await projectService.removeCollaborator(projectId, userId)
+        if (res?.project) {
+          setProjects((current) =>
+            current.map((p) => (p.id === projectId ? mapApiProject(res.project, p) : p)),
+          )
+        }
+        toast('Collaborator removed', 'neutral')
+      } catch (err) {
+        toast('Could not remove collaborator', 'error', err.message)
+      }
     },
     [toast],
   )
@@ -1336,10 +1628,29 @@ export function AppProvider({ children }) {
         ...current,
         [projectId]: { ...(current[projectId] ?? {}), ...patch },
       }))
-      if (getAuthToken() && (patch.enabled !== undefined || patch.revoked !== undefined)) {
-        const nextEnabled = patch.revoked ? false : Boolean(patch.enabled)
+      if (
+        getAuthToken() &&
+        (patch.enabled !== undefined ||
+          patch.revoked !== undefined ||
+          patch.viewOnly !== undefined ||
+          patch.passcode !== undefined ||
+          patch.passcodeValue !== undefined)
+      ) {
+        const payload = {}
+        if (patch.enabled !== undefined || patch.revoked !== undefined) {
+          payload.shareEnabled = patch.revoked ? false : Boolean(patch.enabled)
+        }
+        if (patch.viewOnly !== undefined) {
+          payload.shareViewOnly = Boolean(patch.viewOnly)
+        }
+        if (patch.passcode !== undefined) {
+          payload.sharePasscodeEnabled = Boolean(patch.passcode)
+        }
+        if (patch.passcodeValue !== undefined) {
+          payload.sharePasscode = String(patch.passcodeValue || '').trim().toUpperCase()
+        }
         try {
-          const res = await projectService.update(projectId, { shareEnabled: nextEnabled })
+          const res = await projectService.update(projectId, payload)
           if (res?.project) {
             setProjects((current) =>
               current.map((p) => (p.id === projectId ? mapApiProject(res.project, p) : p)),
@@ -1357,14 +1668,93 @@ export function AppProvider({ children }) {
     [toast],
   )
 
+  useEffect(() => {
+    const token = getAuthToken()
+    if (!token || !session?.id) return undefined
+
+    const socket = createTuskSocket({ token })
+
+    socket.on('notification:new', (raw) => {
+      const notif = mapApiNotification(raw)
+      setNotifications((current) => {
+        if (current.some((item) => item.id === notif.id)) return current
+        return [notif, ...current].slice(0, 50)
+      })
+      toast(notif.title, notif.tone === 'green' ? 'success' : 'neutral', notif.body)
+    })
+
+    socket.on('project:message', ({ message: raw }) => {
+      if (!raw) return
+      const mapped = mapApiMessage(raw)
+      setMessages((current) => (current.some((m) => m.id === mapped.id) ? current : [...current, mapped]))
+    })
+
+    socket.on('project:updated', ({ project: raw }) => {
+      if (!raw) return
+      const pid = toId(raw._id || raw.id)
+      setProjects((current) =>
+        current.map((p) => (p.id === pid ? mapApiProject(raw, p) : p)),
+      )
+      setSharing((current) => ({
+        ...current,
+        [pid]: mapApiSharing(raw, current[pid]),
+      }))
+    })
+
+    socket.on('project:tasks', ({ action, tasks: rawTasks, taskId }) => {
+      if (action === 'delete' && taskId) {
+        setTasks((current) => current.filter((t) => t.id !== String(taskId)))
+        return
+      }
+      if (!Array.isArray(rawTasks) || !rawTasks.length) return
+      setTasks((current) => {
+        const byId = new Map(current.map((t) => [t.id, t]))
+        for (const doc of rawTasks) {
+          const id = toId(doc._id || doc.id)
+          byId.set(id, mapApiTask(doc, byId.get(id)))
+        }
+        return Array.from(byId.values())
+      })
+    })
+
+    socket.on('project:update', ({ update: raw }) => {
+      if (!raw) return
+      const id = toId(raw._id || raw.id)
+      setUpdates((current) => {
+        const exists = current.find((u) => u.id === id)
+        const mapped = mapApiUpdate(raw, exists, exists?.author || 'Team')
+        if (exists) return current.map((u) => (u.id === id ? mapped : u))
+        return [mapped, ...current]
+      })
+    })
+
+    socket.on('project:invited', ({ project: raw }) => {
+      if (!raw) return
+      const mapped = mapApiProject(raw)
+      setProjects((current) => (current.some((p) => p.id === mapped.id) ? current : [mapped, ...current]))
+      setSharing((current) => ({ ...current, [mapped.id]: mapApiSharing(raw, current[mapped.id]) }))
+      socket.emit('join:project', mapped.id)
+    })
+
+    return () => {
+      socket.disconnect()
+    }
+  }, [session?.id, toast])
+
   const markAllNotificationsRead = useCallback(() => {
     setNotifications((current) => current.map((item) => ({ ...item, read: true })))
+    if (getAuthToken()) {
+      notificationService.markAllRead().catch(() => {})
+    }
   }, [])
 
   const markNotificationRead = useCallback((id) => {
     setNotifications((current) =>
       current.map((item) => (item.id === id ? { ...item, read: true } : item)),
     )
+    if (getAuthToken()) {
+      notificationService.markRead(id).catch(() => {})
+    }
   }, [])
 
   const toggleMilestone = useCallback(
@@ -1544,6 +1934,9 @@ export function AppProvider({ children }) {
     () => ({
       session,
       authLoading,
+      aiUsage,
+      setAiUsage,
+      mailStatus,
       isAuthenticated: Boolean(session?.email && profile),
       isAdmin: session?.role === 'admin' || normalizeEmail(session?.email) === ADMIN_EMAIL,
       allAccounts,
@@ -1586,6 +1979,14 @@ export function AppProvider({ children }) {
       undoDeleteTask,
       createProject,
       updateProjectRepo,
+      updateProjectClientEmail,
+      saveUsername,
+      pinUnlocked,
+      savePasscode,
+      verifyPasscode,
+      removePasscode,
+      inviteCollaborator,
+      removeCollaborator,
       deleteProject,
       addUpdate,
       editUpdate,
@@ -1602,6 +2003,8 @@ export function AppProvider({ children }) {
     [
       session,
       authLoading,
+      aiUsage,
+      mailStatus,
       profile,
       allAccounts,
       allPurchases,
@@ -1630,6 +2033,7 @@ export function AppProvider({ children }) {
       toasts,
       preferences,
       theme,
+      hasPaidPlan,
       toast,
       dismissToast,
       createTask,
@@ -1638,6 +2042,14 @@ export function AppProvider({ children }) {
       undoDeleteTask,
       createProject,
       updateProjectRepo,
+      updateProjectClientEmail,
+      saveUsername,
+      pinUnlocked,
+      savePasscode,
+      verifyPasscode,
+      removePasscode,
+      inviteCollaborator,
+      removeCollaborator,
       deleteProject,
       addUpdate,
       editUpdate,

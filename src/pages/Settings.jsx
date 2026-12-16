@@ -3,24 +3,39 @@ import {
   Bell,
   Bug,
   Check,
+  Eye,
+  EyeOff,
   KeyRound,
   Laptop,
   LogOut,
+  Mail,
   Moon,
   Monitor,
   Palette,
   Plug,
   Save,
+  Sparkles,
   Sun,
+  Trash2,
   UserRound,
 } from 'lucide-react'
 import { GithubIcon } from '../components/GithubIcon.jsx'
 import { useApp } from '../state/store'
 import { useRouter } from '../lib/router'
-import { Avatar, Badge, Button, DemoTag, Field, Select, Switch } from '../components/ui'
+import { authService, getAuthToken } from '../services'
+import { Avatar, Badge, Button, Field, Modal, PinPad, Select, Switch, TabBar } from '../components/ui'
+
+const SETTINGS_TABS = [
+  { id: 'general', label: 'General', icon: UserRound },
+  { id: 'notifications', label: 'Notifications', icon: Bell },
+  { id: 'ai', label: 'AI & GitHub', icon: Sparkles },
+  { id: 'appearance', label: 'Appearance', icon: Palette },
+  { id: 'support', label: 'Report a bug', icon: Bug },
+]
 
 export function Settings() {
   const {
+    session,
     profile,
     setProfile,
     preferences,
@@ -32,11 +47,104 @@ export function Settings() {
     logout,
     submitBugReport,
     hasPaidPlan,
+    aiUsage,
+    setAiUsage,
+    mailStatus,
+    saveUsername,
+    savePasscode,
+    removePasscode,
   } = useApp()
-  const { navigate } = useRouter()
+  const { navigate, query, setQuery } = useRouter()
+  const activeTab = SETTINGS_TABS.some((t) => t.id === query?.tab) ? query.tab : 'general'
+  const setActiveTab = (id) => setQuery({ tab: id })
   const [form, setForm] = useState(profile)
+  const [usernameInput, setUsernameInput] = useState(() => session?.username || '')
+  const [usernameBusy, setUsernameBusy] = useState(false)
+  const [pinModalOpen, setPinModalOpen] = useState(false)
+  const [pinDraft, setPinDraft] = useState('')
+  const [pinFirst, setPinFirst] = useState('')
+  const [pinStep, setPinStep] = useState('create')
+  const [pinError, setPinError] = useState('')
+  const [pinBusy, setPinBusy] = useState(false)
   const [bugSubject, setBugSubject] = useState('')
   const [bugDetails, setBugDetails] = useState('')
+  const [groqInput, setGroqInput] = useState('')
+  const [showGroq, setShowGroq] = useState(false)
+  const [groqBusy, setGroqBusy] = useState(false)
+  const [hasGroqKey, setHasGroqKey] = useState(() => Boolean(session?.groqKeyConfigured))
+  const [devEmailAlerts, setDevEmailAlerts] = useState(() => session?.emailNotifications !== false)
+  const [mailBusy, setMailBusy] = useState(false)
+
+  const toggleDevEmailAlerts = async (enabled) => {
+    setDevEmailAlerts(enabled)
+    if (!getAuthToken()) return
+    try {
+      await authService.updateNotifications(enabled)
+      toast(
+        enabled ? 'Email notifications enabled' : 'Email notifications paused',
+        'success',
+        enabled ? `Client messages will be emailed to ${session?.email || profile?.email}.` : 'You will no longer receive email alerts.',
+      )
+    } catch (err) {
+      setDevEmailAlerts(!enabled)
+      toast('Could not update notification preference', 'error', err.message)
+    }
+  }
+
+  const sendTestNotification = async () => {
+    if (!getAuthToken()) {
+      toast('Sign in first', 'error', 'Sending test emails requires a backend session.')
+      return
+    }
+    setMailBusy(true)
+    try {
+      const res = await authService.sendTestEmail()
+      toast('Test email sent!', 'success', `Check ${res.to} (via ${res.provider}).`)
+    } catch (err) {
+      toast('Could not send test email', 'error', err.message)
+    } finally {
+      setMailBusy(false)
+    }
+  }
+
+  const saveGroqApiKey = async (event) => {
+    event.preventDefault()
+    if (!getAuthToken()) {
+      toast('Sign in first', 'error', 'Groq API key requires a backend session.')
+      return
+    }
+    const clean = groqInput.trim()
+    if (!clean.startsWith('gsk_') || clean.length < 20) {
+      toast('Invalid Groq key', 'error', 'Groq API keys start with gsk_.')
+      return
+    }
+    setGroqBusy(true)
+    try {
+      const res = await authService.saveGroqKey(clean)
+      setHasGroqKey(true)
+      if (res?.user?.aiUsage) setAiUsage(res.user.aiUsage)
+      setGroqInput('')
+      toast('Groq API key saved', 'success', 'Unlimited AI is now active using your own key.')
+    } catch (err) {
+      toast('Could not save key', 'error', err.message)
+    } finally {
+      setGroqBusy(false)
+    }
+  }
+
+  const clearGroqApiKey = async () => {
+    setGroqBusy(true)
+    try {
+      const res = await authService.removeGroqKey()
+      setHasGroqKey(false)
+      if (res?.user?.aiUsage) setAiUsage(res.user.aiUsage)
+      toast('Groq API key removed', 'neutral', 'Reverted to 5 free daily AI requests.')
+    } catch (err) {
+      toast('Could not remove key', 'error', err.message)
+    } finally {
+      setGroqBusy(false)
+    }
+  }
 
   const sendBugReport = async (event) => {
     event.preventDefault()
@@ -49,14 +157,50 @@ export function Settings() {
     setBugDetails('')
   }
 
-  const saveProfile = (event) => {
+  const saveProfile = async (event) => {
     event.preventDefault()
     if (!form.name.trim() || !form.email.trim()) {
       toast('Profile needs a name and email', 'error')
       return
     }
     setProfile(form)
+    const cleanUser = usernameInput.trim().replace(/^@+/, '').toLowerCase()
+    if (cleanUser && cleanUser !== (session?.username || '')) {
+      setUsernameBusy(true)
+      const res = await saveUsername(cleanUser)
+      setUsernameBusy(false)
+      if (res?.error) {
+        toast('Could not save username', 'error', res.error)
+        return
+      }
+      return
+    }
     toast('Profile saved', 'success', 'Changes are local to this session.')
+  }
+
+  const handlePinSubmit = async () => {
+    if (pinBusy || pinDraft.length < 4) return
+    if (pinStep === 'create') {
+      setPinFirst(pinDraft)
+      setPinDraft('')
+      setPinError('')
+      setPinStep('confirm')
+      return
+    }
+    if (pinDraft !== pinFirst) {
+      setPinError('Passcodes do not match. Try again.')
+      setPinDraft('')
+      return
+    }
+    setPinBusy(true)
+    setPinError('')
+    const res = await savePasscode(pinDraft)
+    setPinBusy(false)
+    if (res?.error) {
+      setPinError(res.error)
+      return
+    }
+    setPinModalOpen(false)
   }
 
   return (
@@ -66,17 +210,24 @@ export function Settings() {
           <p className="eyebrow">Workspace</p>
           <h1 className="page-title">Settings</h1>
           <p className="page-head__desc">
-            Profile, appearance and notification preferences. UI-only for this stage.
+            Manage your profile, email alerts, Groq AI key, and workspace preferences.
           </p>
-        </div>
-        <div className="page-head__actions">
-          <DemoTag>Not persisted to a server</DemoTag>
         </div>
       </header>
 
+      <TabBar
+        tabs={SETTINGS_TABS}
+        value={activeTab}
+        onChange={setActiveTab}
+        label="Settings sections"
+        layoutId="settings-tab"
+      />
+
       <div className="settings-layout">
         <div className="settings-main">
-          <section className="card">
+          {activeTab === 'general' ? (
+            <>
+              <section className="card">
             <div className="settings-head">
               <span className="settings-head__icon"><Check size={17} aria-hidden="true" /></span>
               <div>
@@ -121,6 +272,20 @@ export function Settings() {
                     onChange={(event) => setForm({ ...form, name: event.target.value })}
                   />
                 </Field>
+                <Field label="Username" htmlFor="profile-username" hint="Teammates invite you to projects with @username.">
+                  <div className="input-with-icon">
+                    <span style={{ position: 'absolute', left: 11, top: '50%', transform: 'translateY(-50%)', fontWeight: 700, color: 'var(--text-tertiary)', fontSize: 13 }}>@</span>
+                    <input
+                      id="profile-username"
+                      className="input input--mono"
+                      style={{ paddingLeft: 26 }}
+                      value={usernameInput}
+                      onChange={(event) => setUsernameInput(event.target.value.toLowerCase().replace(/[^a-z0-9._-]/g, ''))}
+                      placeholder="your.username"
+                      maxLength={24}
+                    />
+                  </div>
+                </Field>
                 <Field label="Email" htmlFor="profile-email">
                   <input
                     id="profile-email"
@@ -148,11 +313,16 @@ export function Settings() {
                 </Field>
               </div>
               <div className="settings-actions">
-                <Button variant="primary" type="submit" icon={Save}>Save profile</Button>
+                <Button variant="primary" type="submit" icon={Save} disabled={usernameBusy}>
+                  {usernameBusy ? 'Saving…' : 'Save profile'}
+                </Button>
               </div>
             </form>
           </section>
+            </>
+          ) : null}
 
+          {activeTab === 'appearance' ? (
           <section className="card">
             <div className="settings-head">
               <span className="settings-head__icon"><Palette size={17} aria-hidden="true" /></span>
@@ -197,8 +367,24 @@ export function Settings() {
                 description="Collapse navigation to icons. Use the chevron in the sidebar to toggle."
               />
             </div>
+            <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+              <div>
+                <p style={{ margin: 0, fontSize: 13, fontWeight: 600 }}>Workspace setup tour</p>
+                <p className="muted" style={{ margin: 0, fontSize: 12 }}>Replay the Tusk mascot walkthrough and feature tour anytime.</p>
+              </div>
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={Sparkles}
+                onClick={() => window.dispatchEvent(new CustomEvent('tusk:replay-tour'))}
+              >
+                Replay tour
+              </Button>
+            </div>
           </section>
+          ) : null}
 
+          {activeTab === 'support' ? (
           <section className="card">
             <div className="settings-head">
               <span className="settings-head__icon"><Bug size={17} aria-hidden="true" /></span>
@@ -232,16 +418,29 @@ export function Settings() {
               </div>
             </form>
           </section>
+          ) : null}
 
+          {activeTab === 'notifications' ? (
           <section className="card">
             <div className="settings-head">
               <span className="settings-head__icon"><Bell size={17} aria-hidden="true" /></span>
-              <div>
-                <h2 className="card__title">Notifications</h2>
-                <p className="card__desc">Preferences are stored locally and no email is sent.</p>
+              <div style={{ flex: 1 }}>
+                <h2 className="card__title">Email &amp; Notifications</h2>
+                <p className="card__desc">
+                  Emails you when a client sends a message, and emails your client when you publish updates, complete milestones, or send messages.
+                </p>
               </div>
+              <Badge tone={mailStatus?.configured ? 'green' : 'gray'} dot>
+                {mailStatus?.configured ? `Email ready (${mailStatus.provider})` : 'Setup needed'}
+              </Badge>
             </div>
             <div className="settings-list">
+              <Switch
+                checked={devEmailAlerts}
+                onChange={toggleDevEmailAlerts}
+                label="Developer email notifications"
+                description={`Send email alerts to ${session?.email || profile?.email || 'your email'} when clients message you.`}
+              />
               <Switch
                 checked={preferences.taskAlerts}
                 onChange={(value) => setPreferences({ ...preferences, taskAlerts: value })}
@@ -255,18 +454,113 @@ export function Settings() {
                 description="Tell me when a client opens a shared project."
               />
               <Switch
-                checked={preferences.emailDigest}
-                onChange={(value) => setPreferences({ ...preferences, emailDigest: value })}
-                label="Daily email digest"
-                description="Requires an email service — not connected in this demo."
-              />
-              <Switch
                 checked={preferences.weeklySummary}
                 onChange={(value) => setPreferences({ ...preferences, weeklySummary: value })}
                 label="Weekly summary draft"
                 description="Draft an update from the week’s activity."
               />
             </div>
+            <div style={{ marginTop: 14, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <Button variant="secondary" size="sm" icon={Mail} onClick={sendTestNotification} disabled={mailBusy}>
+                {mailBusy ? 'Sending…' : 'Send test email'}
+              </Button>
+              {!mailStatus?.configured ? (
+                <span className="muted" style={{ fontSize: 12 }}>
+                  Add <code>SMTP_USER</code> &amp; <code>SMTP_PASS</code> (Gmail App Password) or <code>RESEND_API_KEY</code> in <code>backend/.env</code>.
+                </span>
+              ) : null}
+            </div>
+          </section>
+          ) : null}
+
+          {activeTab === 'ai' ? (
+            <>
+          <section className="card">
+            <div className="settings-head">
+              <span className="settings-head__icon"><Sparkles size={17} aria-hidden="true" /></span>
+              <div style={{ flex: 1 }}>
+                <h2 className="card__title">AI / Groq API Key (BYOK)</h2>
+                <p className="card__desc">
+                  Tusk includes 5 free AI requests/day. Add your own free Groq key for unlimited code analysis, task drafting, and AI chat.
+                </p>
+              </div>
+              <Badge tone={hasGroqKey ? 'green' : aiUsage?.remaining === 0 ? 'orange' : 'gray'} dot>
+                {hasGroqKey
+                  ? 'Using your key'
+                  : aiUsage && !aiUsage.unlimited
+                    ? `${aiUsage.remaining}/${aiUsage.limit} left today`
+                    : '5 / day limit'}
+              </Badge>
+            </div>
+            {aiUsage ? (
+              <div className="ai-usage-meter" aria-label="Daily Groq AI usage">
+                <div className="ai-usage-meter__row">
+                  <span className="ai-usage-meter__label">
+                    {aiUsage.unlimited
+                      ? aiUsage.byok
+                        ? 'Unlimited requests (your Groq API key)'
+                        : 'Unlimited AI access'
+                      : `${aiUsage.used} of ${aiUsage.limit} daily Groq requests used`}
+                  </span>
+                  <span className="ai-usage-meter__meta tabular">
+                    {aiUsage.unlimited ? '∞' : `${aiUsage.remaining} left · resets daily UTC`}
+                  </span>
+                </div>
+                {!aiUsage.unlimited ? (
+                  <div className="ai-usage-meter__track" role="progressbar" aria-valuenow={aiUsage.used} aria-valuemin={0} aria-valuemax={aiUsage.limit}>
+                    <div
+                      className={`ai-usage-meter__fill ${aiUsage.remaining === 0 ? 'is-empty' : aiUsage.remaining <= 1 ? 'is-low' : ''}`}
+                      style={{ width: `${Math.min(100, Math.round((aiUsage.used / aiUsage.limit) * 100))}%` }}
+                    />
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+            <form className="form" onSubmit={saveGroqApiKey}>
+              <Field
+                label="Groq API Key"
+                htmlFor="settings-groq-key"
+                hint={
+                  <>
+                    Encrypted at rest (AES-256-GCM). Get a free key at{' '}
+                    <a href="https://console.groq.com/keys" target="_blank" rel="noreferrer" className="link-btn">
+                      console.groq.com/keys
+                    </a>
+                    .
+                  </>
+                }
+              >
+                <div className="input-with-action">
+                  <input
+                    id="settings-groq-key"
+                    className="input input--mono"
+                    type={showGroq ? 'text' : 'password'}
+                    value={groqInput}
+                    onChange={(e) => setGroqInput(e.target.value)}
+                    placeholder={hasGroqKey ? 'Saved (paste a new gsk_... key to replace)' : 'gsk_...'}
+                    autoComplete="new-password"
+                  />
+                  <button
+                    type="button"
+                    className="input-action"
+                    onClick={() => setShowGroq((v) => !v)}
+                    aria-label={showGroq ? 'Hide API key' : 'Show API key'}
+                  >
+                    {showGroq ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
+                  </button>
+                </div>
+              </Field>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <Button variant="primary" size="sm" type="submit" icon={Save} disabled={groqBusy || !groqInput.trim()}>
+                  {groqBusy ? 'Saving…' : hasGroqKey ? 'Update key' : 'Save Groq key'}
+                </Button>
+                {hasGroqKey ? (
+                  <Button variant="ghost-danger" size="sm" type="button" icon={Trash2} disabled={groqBusy} onClick={clearGroqApiKey}>
+                    Remove key
+                  </Button>
+                ) : null}
+              </div>
+            </form>
           </section>
 
           <section className="card">
@@ -295,6 +589,8 @@ export function Settings() {
               ))}
             </ul>
           </section>
+            </>
+          ) : null}
         </div>
 
         <aside className="settings-side">
@@ -331,8 +627,20 @@ export function Settings() {
             <h2 className="card__title">Account</h2>
             <ul className="account-list">
               <li>
-                <span><KeyRound size={14} aria-hidden="true" /> Password</span>
-                <Button variant="ghost" size="sm" disabled title="Authentication is out of scope for this frontend">Coming soon</Button>
+                <span><KeyRound size={14} aria-hidden="true" /> Login passcode (PIN)</span>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setPinDraft('')
+                    setPinFirst('')
+                    setPinStep('create')
+                    setPinError('')
+                    setPinModalOpen(true)
+                  }}
+                >
+                  {session?.passcodeEnabled ? 'Manage PIN' : 'Set PIN'}
+                </Button>
               </li>
               <li>
                 <span><Laptop size={14} aria-hidden="true" /> Active sessions</span>
@@ -353,16 +661,91 @@ export function Settings() {
               Sign out
             </Button>
           </section>
-
-          <section className="card card--note">
-            <h2 className="card__title">Demo notes</h2>
-            <p className="card__desc">
-              Profile and preference changes persist for this session only. None of these settings affect a backend account.
-            </p>
-            <Button variant="ghost" onClick={() => navigate('/overview')}>Back to overview</Button>
-          </section>
         </aside>
       </div>
+
+      <Modal
+        open={pinModalOpen}
+        onClose={() => setPinModalOpen(false)}
+        title={
+          pinStep === 'confirm'
+            ? 'Confirm your passcode'
+            : session?.passcodeEnabled
+              ? 'Manage login passcode'
+              : 'Set a login passcode'
+        }
+        description={
+          pinStep === 'confirm'
+            ? 'Re-enter the same PIN to confirm before saving.'
+            : 'Tap the keypad or type 4 to 6 digits to protect your workspace after Google Sign-In.'
+        }
+        footer={
+          <>
+            {pinStep === 'confirm' ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={pinBusy}
+                onClick={() => {
+                  setPinStep('create')
+                  setPinDraft('')
+                  setPinFirst('')
+                  setPinError('')
+                }}
+              >
+                Back
+              </Button>
+            ) : session?.passcodeEnabled ? (
+              <Button
+                variant="ghost-danger"
+                size="sm"
+                disabled={pinBusy || pinDraft.length < 4}
+                onClick={async () => {
+                  setPinBusy(true)
+                  setPinError('')
+                  const res = await removePasscode(pinDraft)
+                  setPinBusy(false)
+                  if (res?.error) {
+                    setPinError(res.error)
+                    return
+                  }
+                  setPinModalOpen(false)
+                }}
+              >
+                Remove PIN
+              </Button>
+            ) : null}
+            <span className="modal__footer-spacer" />
+            <Button variant="secondary" onClick={() => setPinModalOpen(false)} disabled={pinBusy}>Cancel</Button>
+            <Button
+              variant="primary"
+              disabled={pinBusy || pinDraft.length < 4}
+              onClick={handlePinSubmit}
+            >
+              {pinBusy ? 'Saving…' : pinStep === 'confirm' ? 'Confirm & save' : 'Continue'}
+            </Button>
+          </>
+        }
+      >
+        <PinPad
+          value={pinDraft}
+          onChange={(val) => {
+            setPinDraft(val)
+            setPinError('')
+          }}
+          onSubmit={handlePinSubmit}
+          disabled={pinBusy}
+          error={pinError}
+          hint={
+            pinStep === 'confirm'
+              ? 'Re-enter your 4–6 digit PIN to confirm.'
+              : session?.passcodeEnabled
+                ? 'Enter a new PIN to update, or your current PIN to remove.'
+                : 'Enter 4 to 6 digits using the keypad or keyboard.'
+          }
+          label={pinStep === 'confirm' ? 'Confirm login passcode' : 'Manage login passcode'}
+        />
+      </Modal>
     </div>
   )
 }

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'framer-motion'
-import { Calendar, Check, ChevronDown, ChevronLeft, ChevronRight, X } from 'lucide-react'
+import { Calendar, Check, ChevronDown, ChevronLeft, ChevronRight, Delete, X } from 'lucide-react'
 
 export function Button({
   children,
@@ -285,6 +285,152 @@ export function ConfirmModal({
         </>
       }
     />
+  )
+}
+
+export function TabBar({ tabs, value, onChange, label, layoutId = 'tab-pill' }) {
+  return (
+    <div className="project-tabs" role="tablist" aria-label={label}>
+      {tabs.map((item) => {
+        const active = value === item.id
+        const Icon = item.icon
+        return (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            className={`project-tab ${active ? 'is-active' : ''}`}
+            onClick={() => onChange(item.id)}
+          >
+            {active ? (
+              <motion.span
+                layoutId={layoutId}
+                className="project-tab__bg"
+                transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+              />
+            ) : null}
+            <span className="project-tab__label">
+              {Icon ? <Icon size={14} strokeWidth={2} aria-hidden="true" /> : null}
+              {item.label}
+              {item.count != null ? <span className="project-tab__count">{item.count}</span> : null}
+            </span>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+export function PinPad({
+  value = '',
+  onChange,
+  onSubmit,
+  maxLength = 6,
+  disabled = false,
+  error = '',
+  hint = '',
+  label = 'Enter passcode',
+}) {
+  const digits = String(value || '').replace(/\D/g, '').slice(0, maxLength)
+
+  useEffect(() => {
+    if (disabled) return undefined
+    const onKeyDown = (event) => {
+      const tag = event.target?.tagName?.toLowerCase()
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return
+      if (/^[0-9]$/.test(event.key)) {
+        event.preventDefault()
+        if (digits.length < maxLength) onChange?.(`${digits}${event.key}`)
+      } else if (event.key === 'Backspace') {
+        event.preventDefault()
+        if (digits.length > 0) onChange?.(digits.slice(0, -1))
+      } else if (event.key === 'Enter' && digits.length >= 4) {
+        event.preventDefault()
+        onSubmit?.()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [digits, maxLength, disabled, onChange, onSubmit])
+
+  const press = (num) => {
+    if (disabled || digits.length >= maxLength) return
+    onChange?.(`${digits}${num}`)
+  }
+
+  const backspace = () => {
+    if (disabled || digits.length === 0) return
+    onChange?.(digits.slice(0, -1))
+  }
+
+  const clear = () => {
+    if (disabled || digits.length === 0) return
+    onChange?.('')
+  }
+
+  return (
+    <div className="pinpad" aria-label={label}>
+      <div className={`pinpad__dots ${error ? 'is-error' : ''}`} role="status" aria-label={`${digits.length} of ${maxLength} digits entered`}>
+        {Array.from({ length: maxLength }).map((_, idx) => {
+          const filled = idx < digits.length
+          const isNext = idx === digits.length
+          return (
+            <span
+              key={idx}
+              className={`pinpad__dot ${filled ? 'is-filled' : ''} ${isNext ? 'is-next' : ''}`}
+              aria-hidden="true"
+            />
+          )
+        })}
+      </div>
+
+      {error ? (
+        <p className="field__error pinpad__msg" role="alert">{error}</p>
+      ) : hint ? (
+        <p className="field__hint pinpad__msg">{hint}</p>
+      ) : null}
+
+      <div className="pinpad__keys" role="group" aria-label="Numeric keypad">
+        {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((num) => (
+          <button
+            key={num}
+            type="button"
+            className="pinpad__key"
+            disabled={disabled || digits.length >= maxLength}
+            onClick={() => press(num)}
+          >
+            {num}
+          </button>
+        ))}
+        <button
+          type="button"
+          className="pinpad__key pinpad__key--fn"
+          disabled={disabled || digits.length === 0}
+          onClick={clear}
+          aria-label="Clear passcode"
+        >
+          Clear
+        </button>
+        <button
+          type="button"
+          className="pinpad__key"
+          disabled={disabled || digits.length >= maxLength}
+          onClick={() => press('0')}
+        >
+          0
+        </button>
+        <button
+          type="button"
+          className="pinpad__key pinpad__key--fn"
+          disabled={disabled || digits.length === 0}
+          onClick={backspace}
+          aria-label="Delete last digit"
+        >
+          <Delete size={17} aria-hidden="true" />
+        </button>
+      </div>
+    </div>
   )
 }
 

@@ -15,7 +15,95 @@ import mascot from '../assets/mascot.webp'
 import { Brand } from '../components/Sidebar'
 import { useRouter } from '../lib/router'
 import { useApp } from '../state/store'
+import { adminService } from '../services/adminService'
 import '../styles/landing.css'
+
+const DEFAULT_LAUNCH_CONFIG = {
+  launchDate: '2026-12-31T23:59:59+08:00',
+  launchLabel: 'Public launch',
+  launchEnabled: true,
+}
+
+function computeCountdown(iso) {
+  const target = new Date(iso).getTime()
+  if (Number.isNaN(target)) return { done: true, days: 0, hours: 0, minutes: 0, seconds: 0 }
+  const diff = target - Date.now()
+  if (diff <= 0) return { done: true, days: 0, hours: 0, minutes: 0, seconds: 0 }
+  const totalSec = Math.floor(diff / 1000)
+  return {
+    done: false,
+    days: Math.floor(totalSec / 86400),
+    hours: Math.floor((totalSec % 86400) / 3600),
+    minutes: Math.floor((totalSec % 3600) / 60),
+    seconds: totalSec % 60,
+  }
+}
+
+function LaunchCountdown() {
+  const [config, setConfig] = useState(DEFAULT_LAUNCH_CONFIG)
+  const [time, setTime] = useState(() => computeCountdown(DEFAULT_LAUNCH_CONFIG.launchDate))
+
+  useEffect(() => {
+    let cancelled = false
+    adminService
+      .getLaunchConfig()
+      .then((res) => {
+        if (cancelled || !res) return
+        setConfig({
+          launchDate: res.launchDate || DEFAULT_LAUNCH_CONFIG.launchDate,
+          launchLabel: res.launchLabel || DEFAULT_LAUNCH_CONFIG.launchLabel,
+          launchEnabled: res.launchEnabled !== false,
+        })
+      })
+      .catch(() => { /* fallback to default Dec 31 */ })
+    return () => { cancelled = true }
+  }, [])
+
+  useEffect(() => {
+    setTime(computeCountdown(config.launchDate))
+    const timer = setInterval(() => {
+      setTime(computeCountdown(config.launchDate))
+    }, 1000)
+    return () => clearInterval(timer)
+  }, [config.launchDate])
+
+  if (!config.launchEnabled) return null
+
+  const formattedDate = (() => {
+    const d = new Date(config.launchDate)
+    if (Number.isNaN(d.getTime())) return 'Dec 31, 2026'
+    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+  })()
+
+  const pad = (n) => String(n).padStart(2, '0')
+
+  return (
+    <div className="land-countdown" role="timer" aria-live="off">
+      <div className="land-countdown__meta">
+        <span className="land-countdown__dot" aria-hidden="true" />
+        <span className="land-countdown__label">{config.launchLabel}</span>
+        <span className="land-countdown__date">· {formattedDate}</span>
+      </div>
+      {time.done ? (
+        <div className="land-countdown__live">Tusk is live!</div>
+      ) : (
+        <div className="land-countdown__grid">
+          {[
+            { value: pad(time.days), label: 'Days' },
+            { value: pad(time.hours), label: 'Hours' },
+            { value: pad(time.minutes), label: 'Mins' },
+            { value: pad(time.seconds), label: 'Secs' },
+          ].map((unit) => (
+            <div className="land-countdown__unit" key={unit.label}>
+              <span className="land-countdown__num tabular">{unit.value}</span>
+              <span className="land-countdown__unit-label">{unit.label}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
 
 const CHAPTERS = [
   {
@@ -97,11 +185,13 @@ const SOLUTIONS = [
 ]
 
 const PRICING_PERKS = [
-  'Unlimited client projects, tasks & milestones',
-  'Developer AI Task Assistant & checklist workflows',
-  'Dedicated Client View with Team Chat & AI Q&A',
-  'Light & dark navy themes + conversational setup',
-  'All future v1 updates included — zero monthly fees',
+  'Unlimited projects, milestones & project-separated zoomable Kanban board',
+  'Interactive Project Mind Map (Roadmap) — fullscreen for devs & live on the Client Portal',
+  'Real-time Socket.IO sync — live chat, status auto-posts, task updates & in-app notification bell',
+  'Client Portal with passcode protection, View-only toggle, client AI task drafting & Light/Dark theme',
+  'Codebase-aware Groq AI (5/day built-in + unlimited BYOK) with commit-to-task completion checks',
+  'Team collaboration — invite developers by @username or email + automatic email & in-app alerts',
+  'Read-only GitHub OAuth sync (private & collab repos), AES-256-GCM encryption & Login PIN — ₱99 once',
 ]
 
 function StageVisual({ activeId }) {
@@ -307,7 +397,7 @@ export function Landing() {
   const alreadyOwned = isAuthenticated && allPurchases.some((p) => String(p.email).toLowerCase() === myEmail && p.status === 'paid')
   const buyNow = async () => {
     if (!isAuthenticated) { navigate('/auth'); return }
-    const result = await purchasePlan({ method: 'PayMongo' })
+    const result = await purchasePlan({ method: 'Xendit' })
     if (result?.error) toast(result.error, 'error')
   }
   const scrollToStory = () => {
@@ -411,6 +501,7 @@ export function Landing() {
               Scroll the story <ArrowDown size={15} aria-hidden="true" />
             </button>
           </div>
+          <LaunchCountdown />
         </motion.div>
       </section>
 
@@ -628,7 +719,7 @@ export function Landing() {
                 {!isAuthenticated ? 'Get Tusk for ₱99' : alreadyOwned ? 'You own Tusk Complete · Open workspace' : 'Buy Tusk Complete · ₱99'}
                 <ArrowRight size={16} aria-hidden="true" />
               </button>
-              <span className="land-price__note">Instant access · Demo workspace available free</span>
+              <span className="land-price__note">One-time ₱99 via Xendit (GCash, Maya, Card, GrabPay) · 5 free AI reqs/day (unlimited BYOK) · Start free with 1 project</span>
             </div>
           </motion.div>
         </div>
@@ -638,7 +729,7 @@ export function Landing() {
         <div className="land-cta__card">
           <img src={mascot} alt="Tusk mascot" className="land-cta__mascot" draggable="false" />
           <h2>Ready to calm your client workflow?</h2>
-          <p>Sign in with Google or email and spin up your first project in under a minute.</p>
+          <p>Sign in with your Google account and spin up your first project in under a minute.</p>
           <button type="button" className="land-cta__btn" onClick={goApp}>
             {isAuthenticated ? 'Back to workspace' : 'Launch Tusk'}
             <ArrowRight size={16} aria-hidden="true" />

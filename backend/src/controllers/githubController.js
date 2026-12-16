@@ -159,17 +159,23 @@ export const listRepos = asyncHandler(async (req, res) => {
     throw new AppError('Connect your GitHub account first to browse repositories.', 400);
   }
 
-  const raw = await githubFetch(`${GITHUB_API}/user/repos?sort=updated&per_page=100`, token);
+  const page = Math.min(20, Math.max(1, Number.parseInt(req.query.page, 10) || 1));
+  const raw = await githubFetch(
+    `${GITHUB_API}/user/repos?affiliation=owner,collaborator,organization_member&visibility=all&sort=updated&per_page=100&page=${page}`,
+    token,
+  );
+  const myLogin = (user.githubUsername || '').toLowerCase();
   const repos = (Array.isArray(raw) ? raw : []).map((repo) => ({
     fullName: repo.full_name,
     description: repo.description || '',
     defaultBranch: repo.default_branch || 'main',
     private: Boolean(repo.private),
     language: repo.language || 'Unknown',
+    isCollaborator: Boolean(myLogin && repo.owner?.login && repo.owner.login.toLowerCase() !== myLogin),
     updatedAt: repo.updated_at,
   }));
 
-  res.json({ repos });
+  res.json({ repos, page, hasMore: repos.length === 100 });
 });
 
 export const getActivity = asyncHandler(async (req, res) => {

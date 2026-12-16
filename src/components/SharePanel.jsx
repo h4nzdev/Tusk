@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { Link2, Lock, RefreshCw, ShieldOff, Users, Eye, ExternalLink, Copy, Check } from 'lucide-react'
+import { Link2, Lock, RefreshCw, ShieldOff, Users, Eye, ExternalLink, Copy, Check, UserPlus, Trash2 } from 'lucide-react'
 import { useApp } from '../state/store'
 import { useRouter } from '../lib/router'
-import { Button, DemoTag, Field, Modal, Select, Switch } from './ui'
+import { Badge, Button, Field, Modal, Select, Switch } from './ui'
 
 const EXPIRY_OPTIONS = [
   { value: '7 days', label: '7 days' },
@@ -17,7 +17,7 @@ function randomCode(prefix) {
 }
 
 export function SharePanel({ projectId }) {
-  const { projects, sharing, setShareSettings, toast } = useApp()
+  const { projects, sharing, session, setShareSettings, inviteCollaborator, removeCollaborator, toast } = useApp()
   const { navigate } = useRouter()
   const project = projects.find((item) => item.id === projectId)
   const settings = sharing[projectId] ?? {
@@ -32,10 +32,39 @@ export function SharePanel({ projectId }) {
   }
   const [copied, setCopied] = useState(false)
   const [confirmRevoke, setConfirmRevoke] = useState(false)
+  const [passcodeDraft, setPasscodeDraft] = useState(settings.passcodeValue || '')
+  const [inviteInput, setInviteInput] = useState('')
+  const [inviteBusy, setInviteBusy] = useState(false)
+  const [inviteError, setInviteError] = useState('')
+  const [removingId, setRemovingId] = useState('')
 
   if (!project) return null
 
   const update = (patch) => setShareSettings(projectId, patch)
+  const isOwner = !project.ownerId || !session?.id || project.ownerId === session.id
+  const collaborators = Array.isArray(project.collaborators) ? project.collaborators : []
+  const viewOnly = settings.viewOnly !== false
+
+  const handleInviteDeveloper = async (event) => {
+    event.preventDefault()
+    if (!inviteInput.trim() || inviteBusy) return
+    setInviteBusy(true)
+    setInviteError('')
+    const res = await inviteCollaborator(project.id, inviteInput)
+    setInviteBusy(false)
+    if (res?.error) {
+      setInviteError(res.error)
+      return
+    }
+    setInviteInput('')
+  }
+
+  const handleRemoveDeveloper = async (userId) => {
+    if (removingId) return
+    setRemovingId(userId)
+    await removeCollaborator(project.id, userId)
+    setRemovingId('')
+  }
 
   const copyLink = async () => {
     try {
@@ -63,10 +92,12 @@ export function SharePanel({ projectId }) {
             <div>
               <div className="share__status-head">
                 <h2 className="card__title">Client link</h2>
-                <DemoTag>Preview only</DemoTag>
+                <Badge tone={settings.enabled && !settings.revoked ? 'green' : 'gray'} dot>
+                  {settings.enabled && !settings.revoked ? 'Live' : 'Off'}
+                </Badge>
               </div>
               <p className="card__desc">
-                Share read-only progress with {project.client}. Access control is not implemented in this frontend demo.
+                Share live progress with {project.client}. Toggle view-only access below to control whether the client can add milestones &amp; tasks.
               </p>
             </div>
             <Switch
@@ -100,9 +131,13 @@ export function SharePanel({ projectId }) {
             <div className="setting-block">
               <Switch
                 checked={settings.passcode}
-                onChange={(value) => update({ passcode: value })}
+                onChange={(value) => {
+                  const nextCode = (passcodeDraft || settings.passcodeValue || '').trim().toUpperCase() || randomCode(prefix || 'TS')
+                  setPasscodeDraft(nextCode)
+                  update(value ? { passcode: true, passcodeValue: nextCode } : { passcode: false })
+                }}
                 label="Passcode protection"
-                description="Require a code before the client can view."
+                description="Require a code before the client can open the link."
               />
               {settings.passcode ? (
                 <div className="passcode">
@@ -110,16 +145,40 @@ export function SharePanel({ projectId }) {
                     <input
                       id="share-passcode"
                       className="input input--mono"
-                      value={settings.passcodeValue}
-                      onChange={(event) => update({ passcodeValue: event.target.value.toUpperCase() })}
+                      value={passcodeDraft || settings.passcodeValue || ''}
+                      onChange={(event) => setPasscodeDraft(event.target.value.toUpperCase())}
+                      onBlur={() => {
+                        const clean = (passcodeDraft || '').trim().toUpperCase()
+                        if (clean && clean !== settings.passcodeValue) {
+                          update({ passcodeValue: clean })
+                          toast('Share passcode saved', 'success', clean)
+                        }
+                      }}
                       maxLength={12}
                     />
                   </Field>
                   <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      const clean = (passcodeDraft || settings.passcodeValue || '').trim().toUpperCase()
+                      if (!clean) return
+                      update({ passcode: true, passcodeValue: clean })
+                      toast('Share passcode saved', 'success', clean)
+                    }}
+                  >
+                    Save
+                  </Button>
+                  <Button
                     variant="ghost"
                     size="sm"
                     icon={RefreshCw}
-                    onClick={() => update({ passcodeValue: randomCode(prefix) })}
+                    onClick={() => {
+                      const nextCode = randomCode(prefix || 'TS')
+                      setPasscodeDraft(nextCode)
+                      update({ passcode: true, passcodeValue: nextCode })
+                      toast('New passcode generated', 'success', nextCode)
+                    }}
                   >
                     Regenerate
                   </Button>
@@ -149,11 +208,14 @@ export function SharePanel({ projectId }) {
 
             <div className="setting-block">
               <Switch
-                checked
-                onChange={() => {}}
+                checked={viewOnly}
+                onChange={(value) => update({ viewOnly: value })}
                 label="View-only access"
-                description="Clients can never edit tasks or updates in this demo."
-                disabled
+                description={
+                  viewOnly
+                    ? 'Clients can view progress, roadmap, updates, chat, and AI Q&A, but cannot add milestones or tasks.'
+                    : 'Clients can add milestones, add tasks, and draft tasks with AI from the Client Portal.'
+                }
               />
             </div>
           </div>
@@ -173,15 +235,94 @@ export function SharePanel({ projectId }) {
         </section>
 
         <section className="card">
+          <div className="share__status" style={{ marginBottom: 12 }}>
+            <div>
+              <h2 className="card__title">Developer invitations</h2>
+              <p className="card__desc">
+                Invite teammate developers by their Tusk <strong>@username</strong> or email so they can manage milestones, tasks, updates, and client chat on this project.
+              </p>
+            </div>
+            <Badge tone="blue">{collaborators.length + 1} member{collaborators.length === 0 ? '' : 's'}</Badge>
+          </div>
+
+          {isOwner ? (
+            <form onSubmit={handleInviteDeveloper} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
+              <input
+                className="input"
+                style={{ flex: 1, minWidth: 200 }}
+                value={inviteInput}
+                onChange={(event) => {
+                  setInviteInput(event.target.value)
+                  if (inviteError) setInviteError('')
+                }}
+                placeholder="@username or developer@email.com"
+                aria-label="Developer username or email"
+              />
+              <Button variant="primary" type="submit" icon={UserPlus} disabled={inviteBusy || !inviteInput.trim()}>
+                {inviteBusy ? 'Inviting…' : 'Invite developer'}
+              </Button>
+            </form>
+          ) : (
+            <p className="muted" style={{ fontSize: 12.5, marginBottom: 12 }}>
+              Only the project owner can invite or remove developers.
+            </p>
+          )}
+
+          {inviteError ? (
+            <p className="field__error" role="alert" style={{ marginBottom: 12 }}>{inviteError}</p>
+          ) : null}
+
+          <ul className="visibility" aria-label="Project team members">
+            <li>
+              <Users size={14} aria-hidden="true" />
+              <span style={{ flex: 1 }}>
+                <strong>{project.owner?.name || session?.name || 'Project owner'}</strong>
+                {project.owner?.username ? ` (@${project.owner.username})` : ''}
+                {project.owner?.email ? ` · ${project.owner.email}` : ''}
+              </span>
+              <Badge tone="blue">Owner</Badge>
+            </li>
+            {collaborators.map((dev) => (
+              <li key={dev.id}>
+                <Users size={14} aria-hidden="true" />
+                <span style={{ flex: 1 }}>
+                  <strong>{dev.name}</strong>
+                  {dev.username ? ` (@${dev.username})` : ''}
+                  {dev.email ? ` · ${dev.email}` : ''}
+                </span>
+                <Badge tone="green">Developer</Badge>
+                {isOwner ? (
+                  <Button
+                    variant="ghost-danger"
+                    size="sm"
+                    icon={Trash2}
+                    disabled={removingId === dev.id}
+                    onClick={() => handleRemoveDeveloper(dev.id)}
+                  >
+                    {removingId === dev.id ? 'Removing…' : 'Remove'}
+                  </Button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+          {collaborators.length === 0 ? (
+            <p className="muted" style={{ fontSize: 12.5, marginTop: 10 }}>
+              No developers invited yet. Invited teammates receive an email alert and see this project in their workspace immediately.
+            </p>
+          ) : null}
+        </section>
+
+        <section className="card">
           <h2 className="card__title">What the client can see</h2>
-          <p className="card__desc">The preview deliberately hides internal work.</p>
+          <p className="card__desc">The client portal deliberately hides internal notes and billing.</p>
           <ul className="visibility">
             {[
-              ['Project overview and delivery status', true],
+              ['Project overview, roadmap, and delivery status', true],
               ['Published updates only', true],
               ['Task progress summary counts', true],
-              ['Repositories marked client-visible', true],
+              ['Live repository commits & pull requests', true],
               ['AI assistant scoped to shared content', true],
+              ['Add milestones, tasks & AI task drafting', !viewOnly],
               ['Internal notes and blockers on private tasks', false],
               ['Settings, billing and team permissions', false],
               ['Draft updates and unpublished work', false],

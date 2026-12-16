@@ -10,25 +10,187 @@ import { User } from '../models/User.js';
 const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
 const GROQ_MODELS_URL = 'https://api.groq.com/openai/v1/models';
 
-export function getDailyAiLimit(plan) {
-  const paid = Number(process.env.AI_DAILY_LIMIT_PAID || 30);
-  const free = Number(process.env.AI_DAILY_LIMIT_FREE || 5);
-  return plan === 'paid' ? (Number.isFinite(paid) && paid > 0 ? paid : 30) : (Number.isFinite(free) && free > 0 ? free : 5);
+function buildGithubHeaders(token) {
+  return {
+    Accept: 'application/vnd.github+json',
+    'User-Agent': 'Tusk-App',
+    'X-GitHub-Api-Version': '2022-11-28',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
 }
 
-async function consumeAiQuota(reqUser) {
-  if (reqUser.role === 'admin') return { limit: 999, remaining: 999 };
-  const today = new Date().toISOString().slice(0, 10);
-  const limit = getDailyAiLimit(reqUser.plan);
-  const user = await User.findById(reqUser._id);
+function decodeBase64Content(encoded) {
+  if (!encoded) return '';
+  try {
+    return Buffer.from(String(encoded).replace(/\n/g, ''), 'base64').toString('utf8');
+  } catch {
+    return '';
+  }
+}
+
+const CODE_EXT_RE = /\.(js|jsx|ts|tsx|py|go|rs|java|kt|rb|php|cs|vue|svelte|prisma|sql|yml|yaml|toml)$/i;
+const IGNORE_PATH_RE = /(^|\/)(node_modules|dist|build|\.next|\.git|coverage|vendor|__pycache__|package-lock\.json|yarn\.lock|pnpm-lock\.yaml)(\/|$)/i;
+const ENTRYPOINT_RE = /(server|app|index|main|routes|router|schema|store)\.[a-z]+$/i;
+
+function pickKeyCodeFiles(paths, focusQuery = '', maxFiles = 3) {
+  const candidates = paths.filter((p) => CODE_EXT_RE.test(p) && !IGNORE_PATH_RE.test(p));
+  if (!candidates.length) return [];
+
+  const keywords = String(focusQuery || '')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 3);
+
+  const scored = candidates.map((filePath) => {
+    const lower = filePath.toLowerCase();
+    let score = 0;
+    for (const kw of keywords) {
+      if (lower.includes(kw)) score += 10;
+    }
+    if (ENTRYPOINT_RE.test(lower)) score += 4;
+    if (/^(src|backend\/src|app|api|server)\//i.test(lower)) score += 2;
+    const depth = filePath.split('/').length;
+    score -= depth * 0.25;
+    return { filePath, score };
+  });
+
+  scored.sort((a, b) => b.score - a.score);
+  return scored.slice(0, maxFiles).map((item) => item.filePath);
+}
+
+async function readRepoContext(slug, token, focusQuery = '') {
+  const headers = buildGithubHeaders(token);
+  const [infoRes, readmeRes, treeRes, pkgRes] = await Promise.all([
+    fetch(`https://api.github.com/repos/${slug}`, { headers }).catch(() => null),
+    fetch(`https://api.github.com/repos/${slug}/readme`, { headers }).catch(() => null),
+    fetch(`https://api.github.com/repos/${slug}/contents`, { headers }).catch(() => null),
+    fetch(`https://api.github.com/repos/${slug}/contents/package.json`, { headers }).catch(() => null),
+  ]);
+
+  if (!infoRes || !infoRes.ok) {
+    const errData = infoRes ? await infoRes.json().catch(() => null) : null;
+    const status = infoRes?.status || 502;
+    throw new AppError(
+      status === 404 && !token
+        ? 'Repository not found or private — connect your GitHub account first.'
+        : errData?.message || `Could not read ${slug} from GitHub (${status}).`,
+      status === 404 ? 404 : 502,
+    );
+  }
+
+  const info = await infoRes.json().catch(() => ({}));
+  const defaultBranch = info.default_branch || 'main';
+  const readmeJson = readmeRes?.ok ? await readmeRes.json().catch(() => null) : null;
+  const readmeText = decodeBase64Content(readmeJson?.content).trim().slice(0, 2500);
+
+  const treeJson = treeRes?.ok ? await treeRes.json().catch(() => []) : [];
+  const treeList = Array.isArray(treeJson) ? treeJson : [];
+  const entries = treeList
+    .slice(0, 30)
+    .map((item) => (item.type === 'dir' ? `${item.name}/` : item.name));
+
+  // Fetch compact recursive source tree + up to 2 extra root .md files in parallel
+  const extraMdFiles = treeList
+    .filter((item) => item.type === 'file' && /\.md$/i.test(item.name) && !/^readme\.md$/i.test(item.name))
+    .slice(0, 2);
+
+  const [gitTreeRes, ...extraMdResults] = await Promise.all([
+    fetch(`https://api.github.com/repos/${slug}/git/trees/${encodeURIComponent(defaultBranch)}?recursive=1`, { headers }).catch(() => null),
+    ...extraMdFiles.map(async (file) => {
+      try {
+        const r = await fetch(`https://api.github.com/repos/${slug}/contents/${encodeURIComponent(file.name)}`, { headers });
+        if (!r.ok) return null;
+        const j = await r.json().catch(() => null);
+        const text = decodeBase64Content(j?.content).trim().slice(0, 1200);
+        return text ? { name: file.name, text } : null;
+      } catch {
+        return null;
+      }
+    }),
+  ]);
+
+  const extraDocs = extraMdResults.filter(Boolean);
+  const gitTreeJson = gitTreeRes?.ok ? await gitTreeRes.json().catch(() => null) : null;
+  const allBlobPaths = (Array.isArray(gitTreeJson?.tree) ? gitTreeJson.tree : [])
+    .filter((node) => node.type === 'blob' && node.path && !IGNORE_PATH_RE.test(node.path))
+    .map((node) => node.path);
+  const sourceTree = allBlobPaths.filter((p) => CODE_EXT_RE.test(p) || /\.md$/i.test(p)).slice(0, 55);
+
+  const keyCodePaths = pickKeyCodeFiles(allBlobPaths, focusQuery, 3);
+  const codeFiles = (
+    await Promise.all(
+      keyCodePaths.map(async (filePath) => {
+        try {
+          const encodedPath = filePath.split('/').map(encodeURIComponent).join('/');
+          const r = await fetch(`https://api.github.com/repos/${slug}/contents/${encodedPath}`, { headers });
+          if (!r.ok) return null;
+          const j = await r.json().catch(() => null);
+          const text = decodeBase64Content(j?.content).trim().slice(0, 1200);
+          return text ? { path: filePath, text } : null;
+        } catch {
+          return null;
+        }
+      }),
+    )
+  ).filter(Boolean);
+
+  let dependencies = [];
+  if (pkgRes?.ok) {
+    const pkgJson = await pkgRes.json().catch(() => null);
+    const pkgText = decodeBase64Content(pkgJson?.content);
+    try {
+      const parsedPkg = JSON.parse(pkgText);
+      dependencies = Object.keys({
+        ...(parsedPkg.dependencies || {}),
+        ...(parsedPkg.devDependencies || {}),
+      }).slice(0, 25);
+    } catch { /* ignore */ }
+  }
+
+  return {
+    slug,
+    name: info.name || slug.split('/')[1] || slug,
+    description: info.description || '',
+    language: info.language || '',
+    topics: Array.isArray(info.topics) ? info.topics : [],
+    entries,
+    sourceTree,
+    codeFiles,
+    dependencies,
+    readmeText,
+    extraDocs,
+  };
+}
+
+export function getDailyAiLimit() {
+  const limit = Number(process.env.AI_DAILY_LIMIT_FREE || 5);
+  return Number.isFinite(limit) && limit > 0 ? limit : 5;
+}
+
+async function resolveGroqAccess(reqUser) {
+  const user = await User.findById(reqUser._id).select('+groqApiKey');
   if (!user) throw new AppError('User not found.', 401);
 
+  const ownKey = decryptSecret(user.groqApiKey);
+  if (ownKey) {
+    return { apiKey: ownKey, byok: true, limit: null, remaining: null };
+  }
+
+  const sharedKey = process.env.GROQ_API_KEY;
+  if (!sharedKey) {
+    throw new AppError('Add your own free Groq API key in Settings to use AI.', 503);
+  }
+
+  if (user.role === 'admin') {
+    return { apiKey: sharedKey, byok: false, limit: 999, remaining: 999 };
+  }
+
+  const today = new Date().toISOString().slice(0, 10);
+  const limit = getDailyAiLimit();
   const usedToday = user.aiUsageDate === today ? Number(user.aiUsageCount || 0) : 0;
   if (usedToday >= limit) {
     throw new AppError(
-      reqUser.plan === 'paid'
-        ? `You reached today's AI limit (${limit}/day). It resets tomorrow.`
-        : `Free plan includes ${limit} AI uses per day. Upgrade to Tusk Complete for more.`,
+      `You've used all ${limit} free daily AI requests. Add your own free Groq API key in Settings for unlimited AI.`,
       429,
     );
   }
@@ -36,7 +198,7 @@ async function consumeAiQuota(reqUser) {
   user.aiUsageDate = today;
   user.aiUsageCount = usedToday + 1;
   await user.save();
-  return { limit, remaining: Math.max(0, limit - user.aiUsageCount) };
+  return { apiKey: sharedKey, byok: false, limit, remaining: Math.max(0, limit - user.aiUsageCount) };
 }
 
 const PREFERRED_MODELS = [
@@ -99,6 +261,13 @@ async function runGroqWithFallback(apiKey, messages, extra = {}) {
     }
   }
 
+  // Some Groq models fail strict json_object validation; retry once without response_format
+  if (!result.ok && extra.response_format && (result.data?.error?.code === 'json_validate_failed' || /failed to generate json/i.test(result.data?.error?.message || ''))) {
+    const restExtra = { ...extra };
+    delete restExtra.response_format;
+    result = await callGroq(apiKey, model, messages, restExtra);
+  }
+
   if (!result.ok) {
     throw new AppError(result.data?.error?.message || `Groq API error (${result.status}).`, 502);
   }
@@ -106,14 +275,9 @@ async function runGroqWithFallback(apiKey, messages, extra = {}) {
 }
 
 export const chat = asyncHandler(async (req, res) => {
-  const apiKey = process.env.GROQ_API_KEY;
-  if (!apiKey) {
-    throw new AppError('GROQ_API_KEY is missing. Add it to backend/.env.', 503);
-  }
-
   const message = String(req.body.message || '').trim();
   if (!message) throw new AppError('Message is required.', 400);
-  const quota = await consumeAiQuota(req.user);
+  const { apiKey, byok, limit, remaining } = await resolveGroqAccess(req.user);
 
   const projectId = req.body.projectId ? String(req.body.projectId) : null;
   const projectFilter = { owner: req.user._id };
@@ -133,44 +297,43 @@ export const chat = asyncHandler(async (req, res) => {
   ]);
 
   const ghToken = decryptSecret(userDoc?.githubAccessToken);
-  const ghHeaders = {
-    Accept: 'application/vnd.github+json',
-    'User-Agent': 'Tusk-App',
-    'X-GitHub-Api-Version': '2022-11-28',
-    ...(ghToken ? { Authorization: `Bearer ${ghToken}` } : {}),
-  };
+  const ghHeaders = buildGithubHeaders(ghToken);
 
   const repoProjects = projects.filter((p) => parseRepoSlug(p.repoUrl)).slice(0, 3);
-  const githubSummaries = await Promise.all(
-    repoProjects.map(async (p) => {
-      const slug = parseRepoSlug(p.repoUrl);
-      try {
-        const [cRes, prRes] = await Promise.all([
-          fetch(`https://api.github.com/repos/${slug}/commits?per_page=5`, { headers: ghHeaders }),
-          fetch(`https://api.github.com/repos/${slug}/pulls?state=all&per_page=5`, { headers: ghHeaders }),
-        ]);
-        const commitsRaw = cRes.ok ? await cRes.json().catch(() => []) : [];
-        const pullsRaw = prRes.ok ? await prRes.json().catch(() => []) : [];
-        const commits = (Array.isArray(commitsRaw) ? commitsRaw : []).map((c) => ({
-          repo: slug,
-          sha: String(c.sha || '').slice(0, 7),
-          message: String(c.commit?.message || '').split('\n')[0],
-          author: c.author?.login || c.commit?.author?.name || 'unknown',
-          date: c.commit?.author?.date ? String(c.commit.author.date).slice(0, 16).replace('T', ' ') : '',
-        }));
-        const pulls = (Array.isArray(pullsRaw) ? pullsRaw : []).map((pr) => ({
-          repo: slug,
-          number: pr.number,
-          title: pr.title,
-          author: pr.user?.login || 'unknown',
-          state: pr.merged_at ? 'Merged' : pr.state === 'open' ? 'Open' : 'Closed',
-        }));
-        return { slug, commits, pulls };
-      } catch {
-        return { slug, commits: [], pulls: [] };
-      }
-    }),
-  );
+  const primarySlug = repoProjects[0] ? parseRepoSlug(repoProjects[0].repoUrl) : '';
+  const [githubSummaries, primaryRepoCode] = await Promise.all([
+    Promise.all(
+      repoProjects.map(async (p) => {
+        const slug = parseRepoSlug(p.repoUrl);
+        try {
+          const [cRes, prRes] = await Promise.all([
+            fetch(`https://api.github.com/repos/${slug}/commits?per_page=5`, { headers: ghHeaders }),
+            fetch(`https://api.github.com/repos/${slug}/pulls?state=all&per_page=5`, { headers: ghHeaders }),
+          ]);
+          const commitsRaw = cRes.ok ? await cRes.json().catch(() => []) : [];
+          const pullsRaw = prRes.ok ? await prRes.json().catch(() => []) : [];
+          const commits = (Array.isArray(commitsRaw) ? commitsRaw : []).map((c) => ({
+            repo: slug,
+            sha: String(c.sha || '').slice(0, 7),
+            message: String(c.commit?.message || '').split('\n')[0],
+            author: c.author?.login || c.commit?.author?.name || 'unknown',
+            date: c.commit?.author?.date ? String(c.commit.author.date).slice(0, 16).replace('T', ' ') : '',
+          }));
+          const pulls = (Array.isArray(pullsRaw) ? pullsRaw : []).map((pr) => ({
+            repo: slug,
+            number: pr.number,
+            title: pr.title,
+            author: pr.user?.login || 'unknown',
+            state: pr.merged_at ? 'Merged' : pr.state === 'open' ? 'Open' : 'Closed',
+          }));
+          return { slug, commits, pulls };
+        } catch {
+          return { slug, commits: [], pulls: [] };
+        }
+      }),
+    ),
+    primarySlug ? readRepoContext(primarySlug, ghToken, message).catch(() => null) : Promise.resolve(null),
+  ]);
 
   const allCommits = githubSummaries.flatMap((g) => g.commits);
   const allPulls = githubSummaries.flatMap((g) => g.pulls);
@@ -180,12 +343,23 @@ export const chat = asyncHandler(async (req, res) => {
     `Projects (${projects.length}):`,
     ...projects.map((p) => {
       const ms = (p.milestones || []).map((m) => `${m.done ? '[x]' : '[ ]'} ${m.label}`).join(', ');
-      return `- ${p.name} | Client: ${p.clientName || 'N/A'} | Status: ${p.status} | Repo: ${p.repoUrl || 'none'} | Milestones: ${ms || 'none'}`;
+      return `- ${p.name} | Client: ${p.clientName || 'N/A'} | Status: ${p.status} | Repo: ${p.repoUrl || 'none'} | Milestones: ${ms || 'none'}${p.repoSummary ? ` | Codebase summary: ${p.repoSummary}` : ''}`;
     }),
+    ...(primaryRepoCode
+      ? [
+          `Repository codebase (${primaryRepoCode.slug}):`,
+          `Language: ${primaryRepoCode.language || 'Unknown'} | Top-level files: ${primaryRepoCode.entries.join(', ') || 'none'}`,
+          primaryRepoCode.sourceTree?.length ? `Source files: ${primaryRepoCode.sourceTree.join(', ')}` : '',
+          primaryRepoCode.dependencies.length ? `Dependencies: ${primaryRepoCode.dependencies.join(', ')}` : '',
+          primaryRepoCode.readmeText ? `README.md:\n${primaryRepoCode.readmeText.slice(0, 1800)}` : '',
+          ...(primaryRepoCode.extraDocs || []).map((d) => `${d.name}:\n${d.text.slice(0, 800)}`),
+          ...(primaryRepoCode.codeFiles || []).map((f) => `Code file (${f.path}):\n${f.text}`),
+        ].filter(Boolean)
+      : []),
     `Tasks (${tasks.length}):`,
     ...tasks.map(
       (t) =>
-        `- [${t.status}] ${t.title} (Priority: ${t.priority}${t.dueDate ? `, Due: ${t.dueDate.toISOString().slice(0, 10)}` : ''})`,
+        `- [id:${t._id}] [${t.status}] ${t.title} (Priority: ${t.priority}${t.dueDate ? `, Due: ${t.dueDate.toISOString().slice(0, 10)}` : ''})`,
     ),
     `Recent updates (${updates.length}):`,
     ...updates.map(
@@ -211,14 +385,15 @@ export const chat = asyncHandler(async (req, res) => {
       content:
         'You are Tusk Assistant, a concise project management assistant with Generative UI cards.\n' +
         'Answer using ONLY the workspace data below. Return ONLY a JSON object with:\n' +
-        '- "reply": string (1-2 concise sentences; let the UI cards show the detailed lists/numbers instead of repeating every task in text)\n' +
+        '- "reply": string (1-2 concise sentences; when asked if the user pushed or about commits, clearly state the latest pushed commit SHA/message/time and ask permission before marking any matching open tasks complete; never claim you already marked them complete)\n' +
         '- "blockTypes": array of 0 to 2 widget names to render below your reply, chosen from:\n' +
         '  * "progress" — project progress ring & completion metrics (use for progress/status/overview questions)\n' +
         '  * "tasks" — list of current/overdue tasks (use when asked about tasks, blockers, overdue, or what is in progress)\n' +
         '  * "timeline" — milestones roadmap (use when asked about milestones, phases, or schedule)\n' +
         '  * "features" — task breakdown bar chart by status (use for summaries/workload/stats)\n' +
         '  * "github" — latest commits, who pushed, and pull requests (use when asked about GitHub, commits, pushes, PRs, or who worked on what)\n' +
-        '  * [] — empty array for simple greetings or general chat that needs no card\n\n' +
+        '  * [] — empty array for simple greetings or general chat that needs no card\n' +
+        '- "suggestedCompletions": optional array (max 5) of open tasks (status NOT "Completed" or "Done") that appear completed based on Latest GitHub commits or PRs above. Each item must be: { "taskId": "<exact id after id:>", "commitSha": "<matching sha>", "reason": "<short 5-12 word reason>" }. Return [] if none match.\n\n' +
         contextLines,
     },
     ...history,
@@ -335,6 +510,78 @@ export const chat = asyncHandler(async (req, res) => {
     }
   }
 
+  if (allCommits.length > 0) {
+    const openTasks = tasks.filter((t) => t.status !== 'Done' && t.status !== 'Completed');
+    const openById = new Map(openTasks.map((t) => [t._id.toString(), t]));
+    const commitsBySha = new Map(allCommits.map((c) => [String(c.sha || '').toLowerCase(), c]));
+    const suggestions = [];
+    const seenTaskIds = new Set();
+
+    const aiSuggestions = Array.isArray(parsed?.suggestedCompletions) ? parsed.suggestedCompletions : [];
+    for (const item of aiSuggestions.slice(0, 5)) {
+      const tid = String(item?.taskId || '').trim();
+      const taskDoc = openById.get(tid);
+      if (!taskDoc || seenTaskIds.has(tid)) continue;
+      seenTaskIds.add(tid);
+      const shaKey = String(item?.commitSha || '').trim().toLowerCase();
+      const commit = commitsBySha.get(shaKey) || allCommits[0];
+      suggestions.push({
+        taskId: tid,
+        projectId: taskDoc.project?.toString?.() || '',
+        title: taskDoc.title,
+        status: taskDoc.status,
+        commitSha: commit?.sha || String(item?.commitSha || ''),
+        commitMessage: commit?.message || '',
+        commitDate: commit?.date || '',
+        reason: String(item?.reason || 'Matches recent pushed commit.').slice(0, 140),
+      });
+    }
+
+    // Lightweight keyword fallback when user asks about pushes/commits and AI returned no structured matches
+    if (suggestions.length === 0 && /\b(push|pushed|commit|commits|check.*task|sync|done|complete|pr|merged)\b/i.test(message)) {
+      const stop = new Set(['the', 'and', 'for', 'with', 'from', 'that', 'this', 'into', 'add', 'fix', 'update', 'create', 'make', 'use']);
+      const tokenize = (str) =>
+        String(str || '')
+          .toLowerCase()
+          .split(/[^a-z0-9]+/)
+          .filter((w) => w.length >= 4 && !stop.has(w));
+      for (const taskDoc of openTasks) {
+        if (suggestions.length >= 4) break;
+        const taskWords = new Set(tokenize(taskDoc.title));
+        if (!taskWords.size) continue;
+        for (const c of allCommits.slice(0, 6)) {
+          const commitWords = tokenize(c.message);
+          const overlap = commitWords.filter((w) => taskWords.has(w));
+          if (overlap.length >= 2) {
+            const tid = taskDoc._id.toString();
+            if (!seenTaskIds.has(tid)) {
+              seenTaskIds.add(tid);
+              suggestions.push({
+                taskId: tid,
+                projectId: taskDoc.project?.toString?.() || '',
+                title: taskDoc.title,
+                status: taskDoc.status,
+                commitSha: c.sha,
+                commitMessage: c.message,
+                commitDate: c.date,
+                reason: `Commit "${c.sha}" mentions: ${overlap.slice(0, 3).join(', ')}`,
+              });
+            }
+            break;
+          }
+        }
+      }
+    }
+
+    if (suggestions.length > 0) {
+      blocks.push({
+        type: 'task_confirmations',
+        title: 'Mark completed from recent commits?',
+        items: suggestions,
+      });
+    }
+  }
+
   const sources = [];
   if (projects.length) {
     sources.push({
@@ -357,18 +604,13 @@ export const chat = asyncHandler(async (req, res) => {
     sources.push({ kind: 'Update', label: updates[0].title, meta: 'Latest' });
   }
 
-  res.json({ reply, blocks, model, sources, aiRemaining: quota.remaining, aiLimit: quota.limit });
+  res.json({ reply, blocks, model, sources, byok, aiRemaining: remaining, aiLimit: limit });
 });
 
 export const draftTask = asyncHandler(async (req, res) => {
-  const apiKey = process.env.GROQ_API_KEY;
-  if (!apiKey) {
-    throw new AppError('GROQ_API_KEY is missing. Add it to backend/.env.', 503);
-  }
-
   const prompt = String(req.body.prompt || '').trim();
   if (!prompt) throw new AppError('Prompt is required.', 400);
-  const quota = await consumeAiQuota(req.user);
+  const { apiKey, byok, limit, remaining } = await resolveGroqAccess(req.user);
 
   const projectName = String(req.body.projectName || '').trim();
   const today = new Date().toISOString().slice(0, 10);
@@ -414,8 +656,9 @@ export const draftTask = asyncHandler(async (req, res) => {
 
   res.json({
     model,
-    aiRemaining: quota.remaining,
-    aiLimit: quota.limit,
+    byok,
+    aiRemaining: remaining,
+    aiLimit: limit,
     task: {
       title: String(parsed.title || '').trim().slice(0, 120),
       description: String(parsed.description || '').trim(),
@@ -428,48 +671,92 @@ export const draftTask = asyncHandler(async (req, res) => {
 });
 
 export const draftTasks = asyncHandler(async (req, res) => {
-  const apiKey = process.env.GROQ_API_KEY;
-  if (!apiKey) {
-    throw new AppError('GROQ_API_KEY is missing. Add it to backend/.env.', 503);
-  }
-
+  const projectId = String(req.body.projectId || '').trim();
   const milestoneLabel = String(req.body.milestoneLabel || '').trim();
   const projectName = String(req.body.projectName || '').trim();
   const projectDescription = String(req.body.projectDescription || '').trim();
   const prompt = String(req.body.prompt || '').trim();
-  const existingTitles = Array.isArray(req.body.existingTitles)
+  const clientExisting = Array.isArray(req.body.existingTitles)
     ? req.body.existingTitles.map((t) => String(t || '').trim()).filter(Boolean).slice(0, 25)
     : [];
 
   if (!milestoneLabel && !prompt) {
     throw new AppError('Milestone name or prompt is required.', 400);
   }
-  const quota = await consumeAiQuota(req.user);
+  const { apiKey, byok, limit, remaining } = await resolveGroqAccess(req.user);
+
+  let project = null;
+  let allProjectTasks = [];
+  let repoContext = null;
+  let filesRead = [];
+
+  if (projectId) {
+    project = await Project.findOne({ _id: projectId, owner: req.user._id }).lean().catch(() => null);
+    if (project) {
+      allProjectTasks = await Task.find({ project: project._id }).select('title status').limit(40).lean();
+      const slug = parseRepoSlug(project.repoUrl);
+      if (slug) {
+        const userWithGh = await User.findById(req.user._id).select('+githubAccessToken');
+        const ghToken = decryptSecret(userWithGh?.githubAccessToken);
+        try {
+          repoContext = await readRepoContext(slug, ghToken, `${milestoneLabel} ${prompt}`);
+          filesRead = [
+            ...(repoContext.readmeText ? ['README.md'] : []),
+            ...(repoContext.dependencies?.length ? ['package.json'] : []),
+            ...(repoContext.codeFiles || []).map((f) => f.path),
+          ];
+        } catch {
+          repoContext = null;
+        }
+      }
+    }
+  }
+
+  const existingSet = new Set([
+    ...clientExisting,
+    ...allProjectTasks.map((t) => String(t.title || '').trim()).filter(Boolean),
+  ]);
+  const existingTitles = Array.from(existingSet).slice(0, 35);
+  const allMilestones = Array.isArray(project?.milestones)
+    ? project.milestones.map((m) => `${m.done ? '[done]' : '[open]'} ${m.label}`)
+    : [];
+
+  const codeSnippets = (repoContext?.codeFiles || [])
+    .map((f) => `--- ${f.path} ---\n${f.text.slice(0, 1200)}`)
+    .join('\n\n');
+
+  const contextBlock = [
+    `Project: ${project?.name || projectName || 'Software project'}`,
+    (project?.description || projectDescription) ? `Description: ${project?.description || projectDescription}` : '',
+    project?.repoSummary ? `Architecture summary: ${project.repoSummary}` : '',
+    allMilestones.length ? `All project milestones: ${allMilestones.join(' | ')}` : '',
+    milestoneLabel ? `Target milestone to plan now: ${milestoneLabel}` : '',
+    repoContext?.language ? `Primary language: ${repoContext.language}` : '',
+    repoContext?.dependencies?.length ? `Key dependencies: ${repoContext.dependencies.slice(0, 14).join(', ')}` : '',
+    repoContext?.sourceTree?.length ? `Repository files:\n${repoContext.sourceTree.slice(0, 35).join(', ')}` : '',
+    repoContext?.readmeText ? `README excerpt:\n${repoContext.readmeText.slice(0, 900)}` : '',
+    codeSnippets ? `Relevant source files:\n${codeSnippets}` : '',
+    existingTitles.length ? `Existing tasks (do not duplicate): ${existingTitles.join('; ')}` : '',
+    prompt ? `Developer notes / focus:\n${prompt}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
 
   const messages = [
     {
       role: 'system',
       content:
-        'You break a software project milestone (or rough notes) into 4 to 6 concrete, actionable engineering task titles.\n' +
-        'Return ONLY a JSON object: { "titles": ["Task 1", "Task 2", ...] }\n' +
-        'Rules: each title must be concise (max 70 chars), imperative, specific, and not duplicate any existing tasks.',
+        'You are a senior software engineer planning concrete tasks for a specific milestone in Tusk.\n' +
+        'Use the actual repository files, dependencies, architecture, and existing tasks provided to suggest 4 to 6 specific, realistic next engineering tasks for the target milestone.\n' +
+        'Return ONLY a JSON object: { "reason": "1 concise sentence explaining what you saw in the project/codebase and why these tasks fit", "titles": ["Task 1", "Task 2", ...] }\n' +
+        'Rules: each title must be concise (max 75 chars), imperative, specific to this project/stack (reference real modules/features where helpful), and never duplicate existing tasks.',
     },
-    {
-      role: 'user',
-      content: [
-        projectName ? `Project: ${projectName}` : '',
-        projectDescription ? `Description: ${projectDescription}` : '',
-        milestoneLabel ? `Milestone: ${milestoneLabel}` : '',
-        existingTitles.length ? `Existing tasks (do not repeat): ${existingTitles.join('; ')}` : '',
-        prompt ? `Additional notes / focus:\n${prompt}` : '',
-      ]
-        .filter(Boolean)
-        .join('\n'),
-    },
+    { role: 'user', content: contextBlock },
   ];
 
   const { model, content } = await runGroqWithFallback(apiKey, messages, {
-    temperature: 0.35,
+    temperature: 0.3,
+    max_tokens: 800,
     response_format: { type: 'json_object' },
   });
 
@@ -490,5 +777,112 @@ export const draftTasks = asyncHandler(async (req, res) => {
     throw new AppError('AI could not generate tasks. Please try again.', 502);
   }
 
-  res.json({ model, titles, aiRemaining: quota.remaining, aiLimit: quota.limit });
+  const reason = String(parsed?.reason || '').trim();
+
+  res.json({ model, titles, reason, filesRead, byok, aiRemaining: remaining, aiLimit: limit });
+});
+
+export const analyzeRepo = asyncHandler(async (req, res) => {
+  const slug = parseRepoSlug(req.body.repoUrl);
+  if (!slug) {
+    throw new AppError('Enter a valid GitHub repository (owner/repo or URL) first.', 400);
+  }
+
+  const { apiKey, byok, limit, remaining } = await resolveGroqAccess(req.user);
+  const userDoc = await User.findById(req.user._id).select('+githubAccessToken');
+  const ghToken = decryptSecret(userDoc?.githubAccessToken);
+  const repo = await readRepoContext(slug, ghToken);
+
+  const repoBrief = [
+    `Repository: ${repo.slug}`,
+    `GitHub description: ${repo.description || 'None'}`,
+    `Primary language: ${repo.language || 'Unknown'}`,
+    repo.topics.length ? `Topics: ${repo.topics.join(', ')}` : '',
+    `Top-level files & folders: ${repo.entries.join(', ') || 'None'}`,
+    repo.sourceTree?.length ? `Source file map: ${repo.sourceTree.join(', ')}` : '',
+    repo.dependencies.length ? `Dependencies: ${repo.dependencies.join(', ')}` : '',
+    repo.readmeText ? `README.md:\n${repo.readmeText}` : 'README.md: Not present',
+    ...(repo.extraDocs || []).map((d) => `${d.name}:\n${d.text}`),
+    ...(repo.codeFiles || []).map((f) => `Key source file (${f.path}):\n${f.text}`),
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const messages = [
+    {
+      role: 'system',
+      content:
+        'You analyze a GitHub repository (README, folder structure, dependencies, and key source files) to set up a project in Tusk.\n' +
+        'Return ONLY a JSON object with exact keys:\n' +
+        '- "name": string (clean human-readable project name)\n' +
+        '- "category": one of "Web app" | "Mobile app" | "API / Backend" | "Design system" | "Desktop app" | "Internal tool"\n' +
+        '- "description": string (1-2 concise client-friendly sentences describing what the project builds)\n' +
+        '- "systemAbout": string (2 clear sentences starting with "This system is..." explaining what the system does and who it is for)\n' +
+        '- "architecture": string (1 crisp sentence summarizing frontend, backend, database, and integrations detected in the code)\n' +
+        '- "keyFeatures": array of 3 to 5 short bullet strings naming concrete features/modules actually found in the repo\n' +
+        '- "repoSummary": string (1-2 technical sentences summarizing stack & architecture)\n' +
+        '- "milestones": array of 4 to 6 short milestone phase titles (2-5 words each, concise, no long parentheses)',
+    },
+    { role: 'user', content: repoBrief },
+  ];
+
+  const { model, content } = await runGroqWithFallback(apiKey, messages, {
+    temperature: 0.3,
+    max_tokens: 1100,
+    response_format: { type: 'json_object' },
+  });
+
+  let parsed = null;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    const match = content.match(/\{[\s\S]*\}/);
+    if (match) parsed = JSON.parse(match[0]);
+  }
+  if (!parsed || typeof parsed !== 'object') {
+    throw new AppError('AI could not analyze this repository. Please try again.', 502);
+  }
+
+  const validCategories = ['Web app', 'Mobile app', 'API / Backend', 'Design system', 'Desktop app', 'Internal tool'];
+  const milestones = (Array.isArray(parsed.milestones) ? parsed.milestones : [])
+    .map((m) => String(m || '').replace(/^[-*•\d.)\s]+/, '').trim())
+    .filter(Boolean)
+    .slice(0, 8);
+
+  const filesRead = [
+    ...(repo.readmeText ? ['README.md'] : []),
+    ...(repo.extraDocs || []).map((d) => d.name),
+    ...(repo.dependencies.length ? ['package.json'] : []),
+    ...(repo.codeFiles || []).map((f) => f.path),
+  ];
+  const stack = [
+    ...(repo.language ? [repo.language] : []),
+    ...repo.dependencies.slice(0, 6),
+  ];
+
+  const keyFeatures = (Array.isArray(parsed.keyFeatures) ? parsed.keyFeatures : [])
+    .map((f) => String(f || '').replace(/^[-*•\d.)\s]+/, '').trim())
+    .filter(Boolean)
+    .slice(0, 6);
+
+  res.json({
+    model,
+    byok,
+    aiRemaining: remaining,
+    aiLimit: limit,
+    hasReadme: Boolean(repo.readmeText),
+    filesRead,
+    stack,
+    analysis: {
+      repo: repo.slug,
+      name: String(parsed.name || repo.name).trim().slice(0, 80),
+      category: validCategories.includes(parsed.category) ? parsed.category : 'Web app',
+      description: String(parsed.description || repo.description || '').trim(),
+      systemAbout: String(parsed.systemAbout || parsed.description || '').trim(),
+      architecture: String(parsed.architecture || parsed.repoSummary || '').trim(),
+      keyFeatures,
+      repoSummary: String(parsed.repoSummary || parsed.architecture || '').trim(),
+      milestones,
+    },
+  });
 });
