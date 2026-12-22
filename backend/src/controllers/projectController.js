@@ -7,6 +7,7 @@ import { Task } from '../models/Task.js';
 import { Update } from '../models/Update.js';
 import { Message } from '../models/Message.js';
 import { User } from '../models/User.js';
+import { AutopilotRun } from '../models/AutopilotRun.js';
 import { notifyClientMilestone, notifyProjectInvite } from '../utils/mailer.js';
 import { emitToProject, emitToUser, notifyProjectTeam, pushNotification } from '../utils/socket.js';
 
@@ -62,6 +63,7 @@ function serializeProjectForDev(project) {
 function sanitizeProjectForBroadcast(project) {
   const obj = project.toObject ? project.toObject() : { ...project };
   delete obj.sharePasscode;
+  if (obj.autopilot) delete obj.autopilot.webhookSecret;
   return obj;
 }
 
@@ -164,6 +166,7 @@ export const deleteProject = asyncHandler(async (req, res) => {
     Task.deleteMany({ project: project._id }),
     Update.deleteMany({ project: project._id }),
     Message.deleteMany({ project: project._id }),
+    AutopilotRun.deleteMany({ project: project._id }),
     project.deleteOne(),
   ]);
 

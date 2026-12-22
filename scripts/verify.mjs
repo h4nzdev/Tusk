@@ -144,7 +144,27 @@ await runStepAsync('Unit tests (backend utils & models)', async () => {
   authMw.requirePaidPlan({ user: { plan: 'free', role: 'admin' } }, {}, (err) => { adminErr = err; });
   assert.equal(adminErr, undefined, 'Admin user must pass requirePaidPlan');
 
-  console.log('  All unit assertions passed (secret, parseRepoSlug, mailer, User.toSafeObject, requirePaidPlan).');
+  const crypto = await import('node:crypto');
+  const autopilotMod = await import(pathToFileURL(path.join(BACKEND_DIR, 'src/services/autopilotService.js')).href);
+  const sampleBody = JSON.stringify({ ref: 'refs/heads/main' });
+  const testSecret = 'whsec_tusk_test';
+  const validSig = `sha256=${crypto.createHmac('sha256', testSecret).update(sampleBody, 'utf8').digest('hex')}`;
+  assert.equal(autopilotMod.verifyGithubSignature(sampleBody, validSig, testSecret), true, 'Valid GitHub HMAC must pass');
+  assert.equal(autopilotMod.verifyGithubSignature(sampleBody, 'sha256=bad', testSecret), false, 'Bad signature must fail');
+  assert.equal(autopilotMod.verifyGithubSignature(sampleBody, '', testSecret), false, 'Missing signature must fail');
+
+  const matched = autopilotMod.matchTasksDeterministic(
+    [
+      { _id: 't1', title: 'Build Stripe checkout billing page' },
+      { _id: 't2', title: 'Design mobile dark mode icons' },
+    ],
+    [{ sha: 'abc1234', message: 'Finish Stripe checkout billing flow' }],
+    ['src/pages/CheckoutBilling.jsx'],
+  );
+  assert.equal(matched.length, 1, 'Should match the one completed task');
+  assert.equal(matched[0].taskId, 't1', 'Matched task ID must be t1');
+
+  console.log('  All unit assertions passed (secret, parseRepoSlug, mailer, User.toSafeObject, requirePaidPlan, autopilot).');
 });
 
 // 5. Security hygiene check (.env files must not be tracked by git)

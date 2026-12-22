@@ -474,7 +474,7 @@ function Workspace() {
   let page = null
   const needsPayment = isAuthenticated && !hasPaidPlan && !isClientView
   const projectTab = root === 'projects' ? (query.tab || third || 'overview') : null
-  const blockedProjectTab = projectTab && ['sharing', 'github', 'assistant', 'tasks', 'updates', 'chat'].includes(projectTab)
+  const blockedProjectTab = projectTab && ['sharing', 'github', 'autopilot', 'assistant', 'tasks', 'updates', 'chat'].includes(projectTab)
   const allowedWhenUnpaid =
     !root ||
     root === 'overview' ||

@@ -16,6 +16,7 @@ import assistantRoutes from './routes/assistantRoutes.js';
 import paymentRoutes from './routes/paymentRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
 import notificationRoutes from './routes/notificationRoutes.js';
+import autopilotRoutes from './routes/autopilotRoutes.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
 
 const app = express();
@@ -53,6 +54,7 @@ app.use('/api/assistant', assistantRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/notifications', notificationRoutes);
+app.use('/api/autopilot', autopilotRoutes);
 
 app.use(notFound);
 app.use(errorHandler);

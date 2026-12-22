@@ -29,6 +29,17 @@ const projectSchema = new mongoose.Schema(
     shareViewOnly: { type: Boolean, default: true },
     sharePasscodeEnabled: { type: Boolean, default: false },
     sharePasscode: { type: String, default: '', select: false },
+    autopilot: {
+      enabled: { type: Boolean, default: false },
+      branch: { type: String, default: '', trim: true },
+      autoCompleteTasks: { type: Boolean, default: true },
+      autoCompleteMilestones: { type: Boolean, default: true },
+      clientUpdateMode: { type: String, enum: ['off', 'draft', 'publish'], default: 'draft' },
+      webhookId: { type: Number, default: null },
+      webhookSecret: { type: String, default: '', select: false },
+      lastRunAt: { type: Date, default: null },
+      lastCommitSha: { type: String, default: '' },
+    },
   },
   { timestamps: true },
 );

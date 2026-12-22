@@ -1815,6 +1815,14 @@ export function AppProvider({ children }) {
       })
     })
 
+    socket.on('project:autopilot', (payload) => {
+      if (!payload?.run) return
+      window.dispatchEvent(new CustomEvent('tusk:autopilot-run', { detail: payload }))
+      if (payload.run.trigger === 'webhook' && payload.run.status === 'completed') {
+        toast('GitHub Autopilot ran', 'success', payload.run.summary)
+      }
+    })
+
     socket.on('project:invited', ({ project: raw }) => {
       if (!raw) return
       const mapped = mapApiProject(raw)

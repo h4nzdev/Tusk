@@ -20,6 +20,7 @@ import {
   Trash2,
   UserPlus,
   Users,
+  Zap,
 } from 'lucide-react'
 import { GithubIcon } from '../components/GithubIcon.jsx'
 import { useApp } from '../state/store'
@@ -40,6 +41,7 @@ import { UpdateCard } from '../components/UpdateCard'
 import { AssistantChat } from '../components/AssistantChat'
 import { ProjectChat } from '../components/ProjectChat'
 import { SharePanel } from '../components/SharePanel'
+import { AutopilotPanel } from '../components/AutopilotPanel'
 import { GithubActivity } from './GithubActivity'
 
 const TABS = [
@@ -47,6 +49,7 @@ const TABS = [
   { id: 'updates', label: 'Updates', icon: FileText },
   { id: 'chat', label: 'Client chat', icon: MessageSquare },
   { id: 'github', label: 'GitHub Activity', icon: GithubIcon },
+  { id: 'autopilot', label: 'Autopilot', icon: Zap },
   { id: 'assistant', label: 'AI Assistant', icon: Sparkles },
   { id: 'sharing', label: 'Sharing', icon: Share2 },
 ]
@@ -880,6 +883,8 @@ export function ProjectDetail({ projectId, tab = 'overview' }) {
           ) : null}
 
           {activeTab === 'github' ? <GithubActivity projectId={project.id} embedded /> : null}
+
+          {activeTab === 'autopilot' ? <AutopilotPanel project={project} /> : null}
 
           {activeTab === 'assistant' ? (
             <div className="assistant-layout assistant-layout--project">
