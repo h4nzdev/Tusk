@@ -10,6 +10,7 @@ import { User } from '../models/User.js';
 import { notifyDevClientTasks, notifyNewMessage } from '../utils/mailer.js';
 import { emitToProject, notifyProjectTeam } from '../utils/socket.js';
 import { chat as runAssistantChat, draftTasks as runDraftTasks } from './assistantController.js';
+import { buildClientOverview } from '../services/clientOverviewService.js';
 
 function relativeTime(iso) {
   if (!iso) return '';
@@ -117,6 +118,34 @@ export const getSharedProject = asyncHandler(async (req, res) => {
   ]);
 
   res.json({ project: sanitizeClientProject(project), tasks, updates, messages, github });
+});
+
+export const getSharedOverview = asyncHandler(async (req, res) => {
+  const project = await Project.findOne({ shareToken: req.params.token, shareEnabled: true }).select('+sharePasscode');
+  if (!project) throw new AppError('Shared project not found.', 404);
+
+  if (!isPasscodeValid(project, req)) {
+    const provided = readProvidedPasscode(req);
+    return res.json({
+      requiresPasscode: true,
+      invalidPasscode: Boolean(provided),
+      projectName: project.name,
+      clientName: project.clientName || '',
+    });
+  }
+
+  const [tasks, updates] = await Promise.all([
+    Task.find({ project: project._id }).sort({ createdAt: -1 }),
+    Update.find({ project: project._id, status: 'Published' }).sort({ createdAt: -1 }),
+  ]);
+
+  const plain = (doc) => (typeof doc?.toObject === 'function' ? doc.toObject() : doc);
+  const overview = buildClientOverview({
+    project: plain(project),
+    tasks: tasks.map(plain),
+    updates: updates.map(plain),
+  });
+  res.json({ overview });
 });
 
 export const postSharedMessage = asyncHandler(async (req, res) => {

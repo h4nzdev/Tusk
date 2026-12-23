@@ -4230,3 +4230,8 @@
   }
   .ai-loader__shimmer { color: var(--text); background: none; }
 }
+
+.client-milestone__task-priority { font-size: 10.5px; padding: 1px 6px; flex-shrink: 0; }
+.mindmap__leaf-priority { font-size: 10px; font-weight: 600; padding: 1px 5px; border-radius: 999px; background: var(--bg-subtle); color: var(--text-secondary); flex-shrink: 0; }
+.mindmap__leaf-priority--high { background: var(--orange-soft); color: var(--orange); }
+.mindmap__leaf-priority--low { background: var(--bg-subtle); color: var(--text-tertiary); }

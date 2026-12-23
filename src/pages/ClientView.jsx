@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
 import {
+  Activity,
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   CalendarDays,
@@ -31,6 +33,7 @@ import {
   taskStats,
   tasksForProject,
 } from '../lib/derive'
+import { buildClientOverview } from '../lib/clientOverview'
 import { AssistantChat } from '../components/AssistantChat'
 import { ProjectChat } from '../components/ProjectChat'
 import { ProjectMindMap } from '../components/ProjectMindMap'
@@ -48,10 +51,11 @@ const CLIENT_AI_PRESETS = [
 export function ClientView({ projectId }) {
   const { projects, tasks, updates, sharing, theme, setTheme, addMilestone, toggleMilestone, addTasksToMilestone, updateTask, toast } = useApp()
   const { navigate, query, setQuery } = useRouter()
-  const tab = ['overview', 'roadmap', 'chat', 'ai'].includes(query?.tab) ? query.tab : 'overview'
+  const tab = ['overview', 'developer', 'roadmap', 'chat', 'ai'].includes(query?.tab) ? query.tab : 'overview'
   const setTab = (next) => setQuery({ tab: next })
   const [remote, setRemote] = useState(null)
   const [liveGithub, setLiveGithub] = useState(null)
+  const [remoteOverview, setRemoteOverview] = useState(null)
   const [loadingRemote, setLoadingRemote] = useState(false)
   const [passcodeGate, setPasscodeGate] = useState(null)
   const [passcodeInput, setPasscodeInput] = useState('')
@@ -100,6 +104,7 @@ export function ClientView({ projectId }) {
               setPasscodeError('Incorrect passcode. Please try again.')
             }
             setRemote(null)
+            setRemoteOverview(null)
             return
           }
           setPasscodeGate(null)
@@ -112,6 +117,10 @@ export function ClientView({ projectId }) {
             })
           }
           if (res.github) setLiveGithub(res.github)
+          try {
+            const overviewRes = await clientService.getSharedOverview(shareToken)
+            if (!cancelled && overviewRes?.overview) setRemoteOverview(overviewRes.overview)
+          } catch { /* overview is optional for local preview */ }
           return
         }
       } catch {
@@ -229,6 +238,10 @@ export function ClientView({ projectId }) {
         messages: (res.messages || []).map(mapApiMessage),
       })
       if (res.github) setLiveGithub(res.github)
+      try {
+        const overviewRes = await clientService.getSharedOverview(shareToken, code)
+        setRemoteOverview(overviewRes?.overview || null)
+      } catch { /* ignore overview errors */ }
     } catch (err) {
       setPasscodeError(err.message || 'Could not verify passcode.')
     } finally {
@@ -239,6 +252,7 @@ export function ClientView({ projectId }) {
   const project = localProject || remote?.project
   const viewTasks = localProject ? tasks : (remote?.tasks ?? [])
   const viewUpdates = localProject ? updates : (remote?.updates ?? [])
+  const overview = remoteOverview || buildClientOverview({ project, tasks: viewTasks, updates: viewUpdates })
 
   if (loadingRemote) {
     return (
@@ -675,7 +689,7 @@ export function ClientView({ projectId }) {
                   setQuery({ task: null })
                 }}
               >
-                <ArrowLeft size={14} aria-hidden="true" /> Back to {tab === 'roadmap' ? 'roadmap' : 'project overview'}
+                <ArrowLeft size={14} aria-hidden="true" /> Back to {tab === 'roadmap' ? 'roadmap' : tab === 'developer' ? 'developer overview' : 'project overview'}
               </button>
             </div>
 
@@ -916,6 +930,7 @@ export function ClientView({ projectId }) {
             onChange={setTab}
             options={[
               { value: 'overview', label: 'Project overview' },
+              { value: 'developer', label: 'Developer overview' },
               { value: 'roadmap', label: 'Roadmap' },
               { value: 'chat', label: 'Team chat' },
               { value: 'ai', label: 'AI Assistant' },
@@ -924,7 +939,9 @@ export function ClientView({ projectId }) {
           <p className="client-tabs__hint">
             {tab === 'overview'
               ? 'Official progress and published updates from your team.'
-              : tab === 'roadmap'
+              : tab === 'developer'
+                ? 'Plain-language analysis of delivery health and task priorities.'
+                : tab === 'roadmap'
                 ? canEditClient
                   ? 'Interactive mind map — click + on any phase to add tasks, click tasks to edit, or complete phases.'
                   : 'Visual mind map of releases, phases, and tasks (view-only).'
@@ -1050,6 +1067,9 @@ export function ClientView({ projectId }) {
                                         >
                                           {t.title}
                                         </button>
+                                        <Badge tone={PRIORITY_TONE[t.priority] || 'gray'} className="client-milestone__task-priority">
+                                          {t.priority || 'Medium'}
+                                        </Badge>
                                         {canEditClient ? (
                                           <>
                                             <button
@@ -1290,6 +1310,93 @@ export function ClientView({ projectId }) {
               )}
             </section>
           </>
+        ) : tab === 'developer' ? (
+          <section className="client-section" aria-label="Developer overview">
+            <div className="client-section__head">
+              <div>
+                <h2 className="client-section__title">
+                  <Activity size={18} aria-hidden="true" /> Developer overview
+                </h2>
+                <p className="client-section__desc">
+                  A plain-language analysis of delivery health, task priorities, and recent progress.
+                </p>
+              </div>
+              <Badge tone={overview.healthTone || 'blue'} dot>{overview.healthLabel || 'On track'}</Badge>
+            </div>
+
+            <div className="client-grid">
+              <section className="card">
+                <div className="analysis-health">
+                  <Ring value={overview.healthScore} size={68} stroke={6} tone={overview.healthTone === 'green' ? 'teal' : overview.healthTone === 'orange' ? 'orange' : 'blue'}>
+                    <span className="analysis-health__score tabular">{overview.healthScore}</span>
+                  </Ring>
+                  <div className="analysis-health__meta">
+                    <h3 className="analysis-section-title" style={{ margin: 0 }}>Delivery health</h3>
+                    <p className="muted" style={{ margin: '6px 0 0', fontSize: 13, lineHeight: 1.5 }}>{overview.summary}</p>
+                  </div>
+                </div>
+                <div className="client-stats" style={{ marginTop: 14 }}>
+                  <div className="client-stat">
+                    <span className="client-stat__value tabular">{overview.stats.openTasks}</span>
+                    <span className="client-stat__label">Open tasks</span>
+                  </div>
+                  <div className="client-stat">
+                    <span className="client-stat__value tabular">{overview.stats.overdueCount}</span>
+                    <span className="client-stat__label">Overdue</span>
+                  </div>
+                  <div className="client-stat">
+                    <span className="client-stat__value tabular">{overview.stats.openHighPriority}</span>
+                    <span className="client-stat__label">High priority open</span>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 14 }} aria-label="Task priorities breakdown">
+                  {['High', 'Medium', 'Low'].map((level) => (
+                    <Badge key={level} tone={PRIORITY_TONE[level] || 'gray'}>
+                      {level}: {overview.priorityBreakdown?.[level] ?? 0}
+                    </Badge>
+                  ))}
+                </div>
+              </section>
+
+              <section className="card">
+                <h2 className="card__title">What this means</h2>
+                <ul className="analysis-insights">
+                  {(overview.highlights || []).map((item) => (
+                    <li className={`analysis-insight analysis-insight--${item.tone || 'blue'}`} key={item.id}>
+                      <span className={`analysis-insight__icon analysis-insight__icon--${item.tone || 'blue'}`}>
+                        {item.tone === 'red' || item.tone === 'orange'
+                          ? <AlertTriangle size={14} aria-hidden="true" />
+                          : <CheckCircle2 size={14} aria-hidden="true" />}
+                      </span>
+                      <div className="analysis-insight__body">
+                        <span className="analysis-insight__title">{item.title}</span>
+                        <p className="analysis-insight__msg">{item.message}</p>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            </div>
+
+            <section className="card">
+              <h2 className="card__title">Task priorities</h2>
+              <p className="card__desc">Every task in this project with its current priority.</p>
+              {(overview.tasks || []).length === 0 ? (
+                <p className="muted" style={{ fontSize: 13 }}>No tasks have been added yet.</p>
+              ) : (
+                <ul className="client-milestone__tasks" style={{ marginLeft: 0, marginTop: 10 }} aria-label="Tasks and priorities">
+                  {overview.tasks.map((task) => (
+                    <li key={task.id} className={`client-milestone__task ${task.status === 'Completed' ? 'is-done' : ''}`}>
+                      <span className="client-milestone__task-dot" aria-hidden="true" />
+                      <span className="client-milestone__task-title">{task.title}</span>
+                      <Badge tone={PRIORITY_TONE[task.priority] || 'gray'} className="client-milestone__task-priority">{task.priority}</Badge>
+                      <span className="client-milestone__task-status">{task.status}{task.overdue ? ' · Overdue' : ''}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </section>
         ) : tab === 'roadmap' ? (
           <section aria-label="Project roadmap">
             <ProjectMindMap

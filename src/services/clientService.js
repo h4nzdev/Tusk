@@ -33,6 +33,13 @@ export const clientService = {
     })
   },
 
+  getSharedOverview(token, passcode) {
+    return apiRequest(`/client/${encodeURIComponent(token)}/overview`, {
+      auth: false,
+      headers: passcodeHeaders(token, passcode),
+    })
+  },
+
   postMessage(token, { text, senderName }) {
     return apiRequest(`/client/${encodeURIComponent(token)}/messages`, {
       method: 'POST',

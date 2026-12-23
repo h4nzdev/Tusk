@@ -400,6 +400,9 @@ export function ProjectMindMap({
                           >
                             <span className="mindmap__leaf-dot" aria-hidden="true" />
                             <span className="mindmap__leaf-title">{task.title}</span>
+                            <span className={`mindmap__leaf-priority mindmap__leaf-priority--${String(task.priority || 'Medium').toLowerCase()}`}>
+                              {task.priority || 'Medium'}
+                            </span>
                           </button>
                         </li>
                       ))}

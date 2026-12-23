@@ -4,6 +4,7 @@ import {
   addSharedTasks,
   clientAssistantChat,
   clientDraftTasks,
+  getSharedOverview,
   getSharedProject,
   postSharedMessage,
   updateSharedMilestone,
@@ -13,6 +14,7 @@ import {
 const router = Router();
 
 router.get('/:token', getSharedProject);
+router.get('/:token/overview', getSharedOverview);
 router.post('/:token/messages', postSharedMessage);
 router.post('/:token/milestones', addSharedMilestone);
 router.patch('/:token/milestones/:milestoneId', updateSharedMilestone);
