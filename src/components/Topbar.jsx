@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import { useApp } from '../state/store'
 import { Avatar, Badge, IconButton } from './ui'
+import { AnalysisTrigger } from './Analysis'
 import { initialsForName } from '../lib/derive'
 
 function useOutsideClose(open, onClose) {
@@ -64,6 +65,7 @@ export function Topbar({ navigate, onOpenSearch, onOpenMenu, isMobile, back = nu
       </div>
 
       <div className="topbar__right">
+        <AnalysisTrigger navigate={navigate} />
         {aiUsage ? (
           <button
             type="button"

@@ -37,10 +37,16 @@ function BoardCard({ task, project, onOpen, onStatusChange }) {
       transition={{ type: 'spring', stiffness: 320, damping: 32 }}
     >
       <div className="board-card__head">
-        <Badge tone={PRIORITY_TONE[task.priority]}>{task.priority}</Badge>
-        {milestone ? <Badge tone="blue">{milestone.label}</Badge> : null}
-        {expanded && project?.client ? <span className="board-card__project">{project.client}</span> : null}
-        <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+        <span className="board-card__badges">
+          <Badge tone={PRIORITY_TONE[task.priority]} className="board-card__prio">{task.priority}</Badge>
+          {milestone ? (
+            <Badge tone="blue" className="board-card__milestone" title={milestone.label}>
+              {milestone.label}
+            </Badge>
+          ) : null}
+          {expanded && project?.client ? <span className="board-card__project">{project.client}</span> : null}
+        </span>
+        <span className="board-card__actions">
           {confirmingDelete ? (
             <>
               <button
@@ -280,7 +286,8 @@ export function Tasks() {
     event.preventDefault()
     const id = event.dataTransfer.getData('text/tusk-task')
     setDragOver(null)
-    if (id) changeStatus(tasks.find((task) => task.id === id), status)
+    const task = id ? tasks.find((item) => item.id === id) : null
+    if (task && task.status !== status) changeStatus(task, status)
   }
 
   const clearFilters = () => {

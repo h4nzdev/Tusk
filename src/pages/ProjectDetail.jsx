@@ -895,19 +895,13 @@ export function ProjectDetail({ projectId, tab = 'overview' }) {
                 <section className="card">
                   <h2 className="card__title">Scoped to this project</h2>
                   <p className="card__desc">
-                    Answers only draw on {project.name}. Switch projects from the top bar or the assistant page to change context.
+                    Answers draw on {project.name} — its tasks, milestones, updates, and linked GitHub repository.
                   </p>
                   <ul className="fact-list">
                     <li><ListChecks size={14} aria-hidden="true" /><span>Tasks</span><b>{stats.total}</b></li>
                     <li><FileText size={14} aria-hidden="true" /><span>Updates</span><b>{projectUpdates.length}</b></li>
-                    <li><GithubIcon size={14} aria-hidden="true" /><span>Repo activity</span><b>Sample</b></li>
+                    <li><GithubIcon size={14} aria-hidden="true" /><span>Repository</span><b>{project.repo?.connected ? 'Connected' : 'Not linked'}</b></li>
                   </ul>
-                </section>
-                <section className="card card--accent">
-                  <h2 className="card__title">Mock responses only</h2>
-                  <p className="card__desc">
-                    This assistant is a UI demo. Replies come from a fixed set of fixtures and cite sample sources. No API key or model is used.
-                  </p>
                 </section>
               </aside>
             </div>

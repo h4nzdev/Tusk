@@ -170,6 +170,7 @@ export function mapApiTask(doc, prev) {
     milestoneId: toId(doc.milestoneId),
     title: doc.title ?? prev?.title ?? '',
     description: doc.description ?? prev?.description ?? '',
+    prompt: doc.prompt !== undefined ? (doc.prompt || null) : (prev?.prompt ?? null),
     status: doc.status || prev?.status || 'To do',
     priority: doc.priority || prev?.priority || 'Medium',
     assignee: prev?.assignee || 'me',
@@ -386,6 +387,7 @@ export function AppProvider({ children }) {
   const timers = useRef(new Map())
   const hydratedFor = useRef(null)
   const deletedTasksRef = useRef([])
+  const taskUpdateSeqRef = useRef(new Map())
 
   const hasPaidPlan = useMemo(() => {
     if (getAuthToken()) return session?.plan === 'paid'
@@ -729,10 +731,17 @@ export function AppProvider({ children }) {
     }
   }, [])
 
+  const refreshWorkspace = useCallback(async () => {
+    if (!getAuthToken() || !session) return
+    await loadBackendWorkspace(session)
+  }, [loadBackendWorkspace, session])
+
   useEffect(() => {
     if (typeof window !== 'undefined') {
       const hash = window.location.hash || ''
+      const params = new URLSearchParams(window.location.search)
       const match = hash.match(/oauth_token=([^&]+)/)
+      const authErr = params.get('auth_error')
       if (match?.[1]) {
         setAuthToken(decodeURIComponent(match[1]))
         try {
@@ -743,8 +752,6 @@ export function AppProvider({ children }) {
         setPinUnlocked(false)
         window.history.replaceState({}, '', `${window.location.pathname}${window.location.search}`)
       }
-      const params = new URLSearchParams(window.location.search)
-      const authErr = params.get('auth_error')
       if (authErr) {
         toast('Google sign-in failed', 'error', authErr.replace(/_/g, ' '))
         params.delete('auth_error')
@@ -989,18 +996,158 @@ export function AppProvider({ children }) {
     [loadBackendWorkspace, toast],
   )
 
+  const completeOAuthToken = useCallback(
+    async (token) => {
+      setAuthToken(token)
+      try {
+        Object.keys(sessionStorage).forEach((k) => {
+          if (k.startsWith('tusk-pin-unlocked:')) sessionStorage.removeItem(k)
+        })
+      } catch { /* ignore */ }
+      setPinUnlocked(false)
+      const res = await authService.me()
+      const user = res.user
+      const nextSession = {
+        id: user.id,
+        email: normalizeEmail(user.email),
+        name: user.name,
+        username: user.username || '',
+        role: user.role,
+        plan: user.plan,
+        groqKeyConfigured: Boolean(user.groqKeyConfigured),
+        aiModules: normalizeAiModules(user.aiModules),
+        emailNotifications: user.emailNotifications !== false,
+        passcodeEnabled: Boolean(user.passcodeEnabled),
+        aiUsage: user.aiUsage ?? null,
+        signedInAt: new Date().toISOString(),
+      }
+      writeJSON(SESSION_KEY, nextSession)
+      setSession(nextSession)
+      if (user.aiUsage) setAiUsage(user.aiUsage)
+      setAiModules(normalizeAiModules(user.aiModules))
+      if (res.mail) setMailStatus(res.mail)
+      setProfile(userToProfile(user))
+      await loadBackendWorkspace(user)
+      if (typeof window !== 'undefined') {
+        const currentHash = window.location.hash || ''
+        if (!currentHash || currentHash === '#/auth' || currentHash === '#/login' || currentHash === '#/welcome') {
+          window.location.hash = '#/overview'
+        }
+        window.focus?.()
+      }
+      toast('Signed in with Google', 'success', user.name)
+      return { account: user }
+    },
+    [loadBackendWorkspace, toast],
+  )
+
   const socialLogin = useCallback(
     async (provider) => {
       if (provider !== 'google') return { error: 'Use Google or email to sign in.' }
+
+      // Open centered modal-like popup synchronously on click so browsers don't block it
+      const width = 500
+      const height = 640
+      const left = Math.max(0, Math.round((window.screenX ?? 0) + ((window.outerWidth || 1024) - width) / 2))
+      const top = Math.max(0, Math.round((window.screenY ?? 0) + ((window.outerHeight || 768) - height) / 2))
+      const popup = window.open(
+        'about:blank',
+        'tusk-google-oauth',
+        `width=${width},height=${height},left=${left},top=${top},popup=yes,resizable=yes,scrollbars=yes`,
+      )
+
       try {
-        const res = await authService.getGoogleUrl()
-        if (res?.url) window.location.assign(res.url)
-        return {}
+        const res = await authService.getGoogleUrl({ popup: Boolean(popup) })
+        if (!res?.url) {
+          popup?.close()
+          return { error: 'Could not start Google sign-in.' }
+        }
+
+        // Graceful fallback if the browser blocked popups
+        if (!popup) {
+          window.location.assign(res.url)
+          return { redirecting: true }
+        }
+
+        popup.location.href = res.url
+        popup.focus?.()
+
+        return await new Promise((resolve) => {
+          let settled = false
+          let channel = null
+          let closeTimer = null
+
+          try { localStorage.removeItem('tusk-oauth-popup-result') } catch { /* ignore */ }
+
+          const cleanup = () => {
+            window.removeEventListener('message', onMessage)
+            window.removeEventListener('storage', onStorage)
+            if (channel) {
+              try { channel.close() } catch { /* ignore */ }
+            }
+            if (closeTimer) clearInterval(closeTimer)
+          }
+
+          const handlePayload = async (data) => {
+            if (settled || data?.type !== 'tusk:google-oauth') return
+            settled = true
+            cleanup()
+            try { localStorage.removeItem('tusk-oauth-popup-result') } catch { /* ignore */ }
+            try { popup.close() } catch { /* ignore */ }
+            if (data.error || !data.token) {
+              const reason = String(data.error || 'cancelled').replace(/_/g, ' ')
+              resolve({ error: reason === 'cancelled' ? '' : `Google sign-in failed (${reason}).` })
+              return
+            }
+            try {
+              const done = await completeOAuthToken(data.token)
+              resolve(done)
+            } catch (err) {
+              resolve({ error: err.message || 'Could not complete Google sign-in.' })
+            }
+          }
+
+          const onMessage = (event) => {
+            if (event.origin !== window.location.origin) return
+            void handlePayload(event.data)
+          }
+
+          const onStorage = (event) => {
+            if (event.key !== 'tusk-oauth-popup-result' || !event.newValue) return
+            try {
+              void handlePayload(JSON.parse(event.newValue))
+            } catch { /* ignore */ }
+          }
+
+          window.addEventListener('message', onMessage)
+          window.addEventListener('storage', onStorage)
+          if (typeof BroadcastChannel !== 'undefined') {
+            channel = new BroadcastChannel('tusk-google-oauth')
+            channel.onmessage = (event) => void handlePayload(event.data)
+          }
+
+          closeTimer = setInterval(() => {
+            if (popup.closed && !settled) {
+              // Check localStorage one last time in case storage event raced with popup closing
+              try {
+                const raw = localStorage.getItem('tusk-oauth-popup-result')
+                if (raw) {
+                  void handlePayload(JSON.parse(raw))
+                  return
+                }
+              } catch { /* ignore */ }
+              settled = true
+              cleanup()
+              resolve({ cancelled: true })
+            }
+          }, 300)
+        })
       } catch (err) {
+        popup?.close()
         return { error: err.message }
       }
     },
-    [],
+    [completeOAuthToken],
   )
 
   const logout = useCallback(() => {
@@ -1026,6 +1173,7 @@ export function AppProvider({ children }) {
             milestoneId: values.milestoneId || null,
             title: values.title.trim(),
             description: (values.description || '').trim(),
+            prompt: typeof values.prompt === 'string' && values.prompt.trim() ? values.prompt.trim() : null,
             status: values.status || 'To do',
             priority: values.priority || 'Medium',
             dueDate: values.due || null,
@@ -1035,7 +1183,7 @@ export function AppProvider({ children }) {
             github: values.github?.ref ? values.github : null,
             labels: values.labels ?? [],
           })
-          setTasks((current) => [task, ...current])
+          setTasks((current) => [task, ...current.filter((t) => t.id !== task.id)])
           toast('Task created', 'success', task.title)
           return task
         } catch (err) {
@@ -1049,6 +1197,7 @@ export function AppProvider({ children }) {
         milestoneId: values.milestoneId ?? '',
         title: values.title.trim(),
         description: values.description.trim(),
+        prompt: typeof values.prompt === 'string' && values.prompt.trim() ? values.prompt.trim() : null,
         status: values.status,
         priority: values.priority,
         assignee: values.assignee,
@@ -1075,7 +1224,8 @@ export function AppProvider({ children }) {
           const newTasks = (res.tasks || []).map((doc) =>
             mapApiTask(doc, { assignee: profile?.email ?? 'me' }),
           )
-          setTasks((current) => [...newTasks, ...current])
+          const ids = new Set(newTasks.map((t) => t.id))
+          setTasks((current) => [...newTasks, ...current.filter((t) => !ids.has(t.id))])
           toast(
             newTasks.length === 1 ? 'Task added to milestone' : `${newTasks.length} tasks added to milestone`,
             'success',
@@ -1112,29 +1262,42 @@ export function AppProvider({ children }) {
 
   const updateTask = useCallback(
     async (id, patch, { silent = true } = {}) => {
+      let previous = null
+      setTasks((current) =>
+        current.map((task) => {
+          if (task.id !== id) return task
+          previous = task
+          return { ...task, ...patch }
+        }),
+      )
       if (getAuthToken()) {
+        const seq = (taskUpdateSeqRef.current.get(id) || 0) + 1
+        taskUpdateSeqRef.current.set(id, seq)
         try {
           const apiPatch = {}
           if (patch.title !== undefined) apiPatch.title = patch.title
           if (patch.description !== undefined) apiPatch.description = patch.description
+          if (patch.prompt !== undefined) apiPatch.prompt = typeof patch.prompt === 'string' && patch.prompt.trim() ? patch.prompt.trim() : null
           if (patch.status !== undefined) apiPatch.status = patch.status
           if (patch.priority !== undefined) apiPatch.priority = patch.priority
           if (patch.due !== undefined) apiPatch.dueDate = patch.due || null
           if (patch.milestoneId !== undefined) apiPatch.milestoneId = patch.milestoneId || null
           const res = await taskService.update(id, apiPatch)
-          setTasks((current) =>
-            current.map((task) => (task.id === id ? mapApiTask(res.task, { ...task, ...patch }) : task)),
-          )
+          if (taskUpdateSeqRef.current.get(id) === seq) {
+            setTasks((current) =>
+              current.map((task) => (task.id === id ? mapApiTask(res.task, { ...task, ...patch }) : task)),
+            )
+          }
           if (!silent) toast('Task updated', 'success')
           return
         } catch (err) {
+          if (previous && taskUpdateSeqRef.current.get(id) === seq) {
+            setTasks((current) => current.map((task) => (task.id === id ? previous : task)))
+          }
           toast('Could not update task', 'error', err.message)
           return
         }
       }
-      setTasks((current) =>
-        current.map((task) => (task.id === id ? { ...task, ...patch } : task)),
-      )
       if (!silent) toast('Task updated', 'success')
     },
     [toast],
@@ -1205,12 +1368,13 @@ export function AppProvider({ children }) {
           milestoneId: last.milestoneId || null,
           title: last.title,
           description: last.description || '',
+          prompt: last.prompt || null,
           status: last.status || 'To do',
           priority: last.priority || 'Medium',
           dueDate: last.due || null,
         })
         const restored = mapApiTask(res.task, last)
-        setTasks((current) => [restored, ...current])
+        setTasks((current) => [restored, ...current.filter((t) => t.id !== restored.id)])
         toast('Task restored', 'success', restored.title)
         return restored
       } catch (err) {
@@ -1620,7 +1784,7 @@ export function AppProvider({ children }) {
             },
             profile?.name ?? 'You',
           )
-          setUpdates((current) => [update, ...current])
+          setUpdates((current) => [update, ...current.filter((u) => u.id !== update.id)])
           toast(
             status === 'published' ? 'Update published' : 'Draft saved',
             'success',
@@ -1818,7 +1982,7 @@ export function AppProvider({ children }) {
     socket.on('project:autopilot', (payload) => {
       if (!payload?.run) return
       window.dispatchEvent(new CustomEvent('tusk:autopilot-run', { detail: payload }))
-      if (payload.run.trigger === 'webhook' && payload.run.status === 'completed') {
+      if (payload.run.trigger !== 'manual' && payload.run.status === 'completed') {
         toast('GitHub Autopilot ran', 'success', payload.run.summary)
       }
     })
@@ -1990,7 +2154,7 @@ export function AppProvider({ children }) {
         try {
           const res = await messageService.send(projectId, clean)
           const msg = mapApiMessage(res.message)
-          setMessages((current) => [...current, msg])
+          setMessages((current) => (current.some((m) => m.id === msg.id) ? current : [...current, msg]))
           return msg
         } catch (err) {
           toast('Could not send message', 'error', err.message)
@@ -2050,6 +2214,7 @@ export function AppProvider({ children }) {
       updateBugReport,
       deleteBugReport,
       refreshAdminData,
+      refreshWorkspace,
       register,
       login,
       socialLogin,
@@ -2120,6 +2285,7 @@ export function AppProvider({ children }) {
       updateBugReport,
       deleteBugReport,
       refreshAdminData,
+      refreshWorkspace,
       register,
       login,
       socialLogin,

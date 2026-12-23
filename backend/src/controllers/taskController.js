@@ -40,10 +40,12 @@ export const listTasks = asyncHandler(async (req, res) => {
 });
 
 export const createTask = asyncHandler(async (req, res) => {
-  const { projectId, milestoneId, title, description, status, priority, dueDate } = req.body;
+  const { projectId, milestoneId, title, description, prompt, status, priority, dueDate } = req.body;
   if (!projectId || !title) throw new AppError('Project and task title are required.', 400);
 
   await getAccessibleProject(projectId, req.user._id);
+
+  const cleanPrompt = typeof prompt === 'string' && prompt.trim() ? prompt.trim() : null;
 
   const task = await Task.create({
     project: projectId,
@@ -51,6 +53,7 @@ export const createTask = asyncHandler(async (req, res) => {
     milestoneId: milestoneId || null,
     title,
     description: description || '',
+    prompt: cleanPrompt,
     status: status || 'To do',
     priority: priority || 'Medium',
     dueDate: dueDate || null,
@@ -94,6 +97,9 @@ export const updateTask = asyncHandler(async (req, res) => {
   const fields = ['title', 'description', 'status', 'priority', 'dueDate', 'milestoneId'];
   for (const field of fields) {
     if (req.body[field] !== undefined) task[field] = req.body[field];
+  }
+  if (req.body.prompt !== undefined) {
+    task.prompt = typeof req.body.prompt === 'string' && req.body.prompt.trim() ? req.body.prompt.trim() : null;
   }
 
   await task.save();

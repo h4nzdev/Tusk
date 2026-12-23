@@ -272,3 +272,29 @@ export function notifyDevClientTasks({ to, recipientName, clientName, project, m
     text: `${who} added ${count} new task${count === 1 ? '' : 's'} on ${project.name}${milestoneLabel ? ` (${milestoneLabel})` : ''}:\n- ${list.join('\n- ')}\n\n${projectUrl}`,
   });
 }
+
+export function notifyDevWatchdog({ to, recipientName, project, title, summary, items = [], ctaLabel = 'Open project', ctaUrl = '' }) {
+  if (!to) return;
+  const list = Array.isArray(items) ? items.filter(Boolean).slice(0, 8) : [];
+  const itemsHtml = list.length
+    ? `<ul style="margin:10px 0 0;padding-left:18px;">${list.map((i) => `<li>${escapeHtml(i)}</li>`).join('')}</ul>`
+    : '';
+  const bodyHtml = `
+    <p style="margin:0 0 10px;">Hi ${escapeHtml(recipientName || 'there')},</p>
+    <p style="margin:0 0 10px;">${escapeHtml(summary)}</p>
+    ${itemsHtml ? `<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 14px;">${itemsHtml}</div>` : ''}`;
+
+  const url = ctaUrl || buildProjectUrl(project);
+  void sendEmail({
+    to,
+    subject: `[${project.name}] ${title}`,
+    html: wrapTemplate({
+      eyebrow: `${project.name} · Autopilot Watchdog`,
+      title,
+      bodyHtml,
+      ctaLabel,
+      ctaUrl: url,
+    }),
+    text: `${project.name} — ${title}\n\n${summary}${list.length ? `\n- ${list.join('\n- ')}` : ''}\n\n${url}`,
+  });
+}

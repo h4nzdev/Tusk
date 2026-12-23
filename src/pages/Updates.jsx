@@ -181,7 +181,7 @@ function wordsOf(values) {
 }
 
 export function UpdateEditor({ updateId }) {
-  const { projects, tasks, updates, addUpdate, editUpdate, toast, profile } = useApp()
+  const { projects, tasks, updates, addUpdate, editUpdate, updateTask, toggleMilestone, toast, profile } = useApp()
   const { navigate, query } = useRouter()
   const existing = updates.find((item) => item.id === updateId)
   const isNew = !updateId
@@ -199,6 +199,10 @@ export function UpdateEditor({ updateId }) {
     attachments: existing?.attachments ?? [],
     relatedTaskIds: existing?.relatedTaskIds ?? [],
   }))
+  const [taskOverrides, setTaskOverrides] = useState({})
+  const [milestoneOverrides, setMilestoneOverrides] = useState({})
+  const [taskMilestoneFilter, setTaskMilestoneFilter] = useState(() => existing?.milestoneId || 'all')
+  const [saving, setSaving] = useState(false)
   const [mode, setMode] = useState('write')
   const [error, setError] = useState('')
   const [confirmPublish, setConfirmPublish] = useState(false)
@@ -227,12 +231,95 @@ export function UpdateEditor({ updateId }) {
   const project = projects.find((item) => item.id === form.projectId)
   const milestones = Array.isArray(project?.milestones) ? project.milestones : []
   const activeMilestone = milestones.find((m) => m.id === form.milestoneId) ?? null
-  const projectTasks = tasks
-    .filter((task) => task.projectId === form.projectId && (!form.milestoneId || task.milestoneId === form.milestoneId))
-    .slice(0, 8)
-  const completedTasks = tasks.filter(
-    (task) => task.projectId === form.projectId && task.status === 'Completed' && (!form.milestoneId || task.milestoneId === form.milestoneId),
+  const projectTasksAll = tasks.filter((task) => task.projectId === form.projectId)
+  const unassignedTaskCount = projectTasksAll.filter((task) => !task.milestoneId).length
+  const allProjectTasks = projectTasksAll.filter((task) => {
+    if (taskMilestoneFilter === 'all') return true
+    if (taskMilestoneFilter === '__none__') return !task.milestoneId
+    return task.milestoneId === taskMilestoneFilter
+  })
+  const isTaskInitiallyDone = (t) => t.status === 'Completed' || t.status === 'Done'
+  const isTaskEffectivelyDone = (t) =>
+    taskOverrides[t.id] !== undefined ? taskOverrides[t.id] === 'Completed' : isTaskInitiallyDone(t)
+  const isMilestoneEffectivelyDone = (m) =>
+    milestoneOverrides[m.id] !== undefined ? Boolean(milestoneOverrides[m.id]) : Boolean(m.done)
+
+  // Open tasks first so unfinished items are easiest to check off while writing the update
+  const checklistTasks = [...allProjectTasks].sort(
+    (a, b) => Number(isTaskInitiallyDone(a)) - Number(isTaskInitiallyDone(b)),
   )
+  const completedTasks = projectTasksAll.filter(isTaskEffectivelyDone)
+  const pendingTaskChanges = Object.entries(taskOverrides)
+  const pendingMilestoneChanges = Object.entries(milestoneOverrides)
+  const pendingProgressCount = pendingTaskChanges.length + pendingMilestoneChanges.length
+  const effectiveMilestonesDone = milestones.filter(isMilestoneEffectivelyDone).length
+  const effectiveTasksDone = allProjectTasks.filter(isTaskEffectivelyDone).length
+  const checklistMilestoneOptions = [
+    { value: 'all', label: `All milestones (${projectTasksAll.length})` },
+    ...milestones.map((m) => ({
+      value: m.id,
+      label: `${m.label} (${projectTasksAll.filter((t) => t.milestoneId === m.id).length})`,
+    })),
+    ...(unassignedTaskCount > 0 ? [{ value: '__none__', label: `No milestone (${unassignedTaskCount})` }] : []),
+  ]
+
+  const toggleChecklistTask = (task) => {
+    const nextDone = !isTaskEffectivelyDone(task)
+    const originalDone = isTaskInitiallyDone(task)
+    setTaskOverrides((cur) => {
+      const copy = { ...cur }
+      if (nextDone === originalDone) delete copy[task.id]
+      else copy[task.id] = nextDone ? 'Completed' : 'To do'
+      return copy
+    })
+    if (nextDone) {
+      setForm((current) => {
+        const hasLine = splitLines(current.completed).some(
+          (line) => line.toLowerCase() === task.title.trim().toLowerCase(),
+        )
+        const nextRelated = current.relatedTaskIds.includes(task.id)
+          ? current.relatedTaskIds
+          : [...current.relatedTaskIds, task.id]
+        return {
+          ...current,
+          relatedTaskIds: nextRelated,
+          completed: hasLine
+            ? current.completed
+            : current.completed.trim()
+              ? `${current.completed.trim()}\n${task.title}`
+              : task.title,
+        }
+      })
+    }
+  }
+
+  const toggleChecklistMilestone = (milestone) => {
+    const nextDone = !isMilestoneEffectivelyDone(milestone)
+    const originalDone = Boolean(milestone.done)
+    setMilestoneOverrides((cur) => {
+      const copy = { ...cur }
+      if (nextDone === originalDone) delete copy[milestone.id]
+      else copy[milestone.id] = nextDone
+      return copy
+    })
+    if (nextDone) {
+      const lineText = `Completed milestone: ${milestone.label}`
+      setForm((current) => {
+        const hasLine = splitLines(current.completed).some(
+          (line) => line.toLowerCase().includes(milestone.label.trim().toLowerCase()),
+        )
+        return {
+          ...current,
+          completed: hasLine
+            ? current.completed
+            : current.completed.trim()
+              ? `${current.completed.trim()}\n${lineText}`
+              : lineText,
+        }
+      })
+    }
+  }
+
   const values = {
     projectId: form.projectId,
     milestoneId: form.milestoneId,
@@ -247,7 +334,43 @@ export function UpdateEditor({ updateId }) {
   }
   const wordCount = wordsOf(values)
 
+  const applyPendingProgression = async () => {
+    if (!project) return
+    let tasksUpdated = 0
+    let milestonesUpdated = 0
+
+    for (const [taskId, nextStatus] of pendingTaskChanges) {
+      const target = tasks.find((t) => t.id === taskId)
+      if (!target) continue
+      const targetDone = nextStatus === 'Completed'
+      if (targetDone !== isTaskInitiallyDone(target)) {
+        await updateTask(taskId, { status: nextStatus })
+        tasksUpdated += 1
+      }
+    }
+
+    for (const [milestoneId, nextDone] of pendingMilestoneChanges) {
+      const ms = milestones.find((m) => m.id === milestoneId)
+      if (!ms) continue
+      if (Boolean(ms.done) !== Boolean(nextDone)) {
+        await toggleMilestone(project.id, milestoneId)
+        milestonesUpdated += 1
+      }
+    }
+
+    setTaskOverrides({})
+    setMilestoneOverrides({})
+
+    if (tasksUpdated > 0 || milestonesUpdated > 0) {
+      const bits = []
+      if (tasksUpdated) bits.push(`${tasksUpdated} task${tasksUpdated === 1 ? '' : 's'}`)
+      if (milestonesUpdated) bits.push(`${milestonesUpdated} milestone${milestonesUpdated === 1 ? '' : 's'}`)
+      toast('Project progression synced', 'success', `Updated ${bits.join(' & ')} along with your update.`)
+    }
+  }
+
   const save = async (status) => {
+    if (saving) return
     if (!form.projectId) {
       setError('Select a project before saving this update.')
       setMode('write')
@@ -264,15 +387,22 @@ export function UpdateEditor({ updateId }) {
       return
     }
     setError('')
-    if (existing) {
-      await editUpdate(existing.id, values, status)
+    setSaving(true)
+    try {
+      if (existing) {
+        await editUpdate(existing.id, values, status)
+        await applyPendingProgression()
+        if (status === 'published') navigate('/updates')
+        return
+      }
+      const created = await addUpdate(values, status)
+      if (!created) return
+      await applyPendingProgression()
       if (status === 'published') navigate('/updates')
-      return
+      else navigate(`/updates/${created.id}/edit`)
+    } finally {
+      setSaving(false)
     }
-    const created = await addUpdate(values, status)
-    if (!created) return
-    if (status === 'published') navigate('/updates')
-    else navigate(`/updates/${created.id}/edit`)
   }
 
   const publishClick = () => {
@@ -320,8 +450,12 @@ export function UpdateEditor({ updateId }) {
               { value: 'preview', label: 'Preview' },
             ]}
           />
-          <Button variant="secondary" onClick={() => save('draft')}>Save draft</Button>
-          <Button variant="primary" icon={Send} onClick={publishClick}>Publish</Button>
+          <Button variant="secondary" disabled={saving} onClick={() => save('draft')}>
+            {saving ? 'Saving…' : pendingProgressCount ? `Save draft (+${pendingProgressCount})` : 'Save draft'}
+          </Button>
+          <Button variant="primary" icon={Send} disabled={saving} onClick={publishClick}>
+            {pendingProgressCount ? `Publish (+${pendingProgressCount})` : 'Publish'}
+          </Button>
         </div>
       </div>
 
@@ -477,9 +611,12 @@ export function UpdateEditor({ updateId }) {
               <Select
                 id="update-project"
                 value={form.projectId}
-                onChange={(value) =>
+                onChange={(value) => {
+                  setTaskOverrides({})
+                  setMilestoneOverrides({})
+                  setTaskMilestoneFilter('all')
                   setForm((current) => ({ ...current, projectId: value, milestoneId: '', relatedTaskIds: [] }))
-                }
+                }}
                 options={projects.map((item) => ({ value: item.id, label: item.name }))}
               />
             </Field>
@@ -487,7 +624,10 @@ export function UpdateEditor({ updateId }) {
               <Select
                 id="update-milestone"
                 value={form.milestoneId}
-                onChange={(value) => setForm((current) => ({ ...current, milestoneId: value }))}
+                onChange={(value) => {
+                  setTaskMilestoneFilter(value || 'all')
+                  setForm((current) => ({ ...current, milestoneId: value }))
+                }}
                 options={[
                   { value: '', label: 'General (no milestone)' },
                   ...milestones.map((m) => ({ value: m.id, label: m.label })),
@@ -510,51 +650,105 @@ export function UpdateEditor({ updateId }) {
           </div>
 
           <div className="card card--flush">
-            <h3 className="card__title">Related tasks</h3>
-            <p className="card__desc">Linked tasks give the assistant better context.</p>
+            <div className="editor-prog__head">
+              <h3 className="card__title" style={{ margin: 0 }}>Milestones</h3>
+              <Badge tone={milestones.length && effectiveMilestonesDone === milestones.length ? 'green' : 'blue'}>
+                {effectiveMilestonesDone}/{milestones.length}
+              </Badge>
+            </div>
+            <p className="card__desc">
+              Check off milestones you completed — progress updates automatically when you save or publish.
+            </p>
             <ul className="task-picker">
-              {projectTasks.map((task) => {
-                const checked = form.relatedTaskIds.includes(task.id)
+              {milestones.map((ms) => {
+                const done = isMilestoneEffectivelyDone(ms)
+                const pending = milestoneOverrides[ms.id] !== undefined
                 return (
-                  <li key={task.id}>
+                  <li key={ms.id}>
                     <button
                       type="button"
-                      className={`task-picker__item ${checked ? 'is-checked' : ''}`}
-                      onClick={() =>
-                        setForm((current) => ({
-                          ...current,
-                          relatedTaskIds: checked
-                            ? current.relatedTaskIds.filter((id) => id !== task.id)
-                            : [...current.relatedTaskIds, task.id],
-                        }))
-                      }
-                      aria-pressed={checked}
+                      className={`task-picker__item ${done ? 'is-checked' : ''} ${pending ? 'is-pending' : ''}`}
+                      onClick={() => toggleChecklistMilestone(ms)}
+                      aria-pressed={done}
                     >
-                      <span className="task-picker__box" aria-hidden="true">{checked ? <Check size={11} /> : null}</span>
-                      <span className="task-picker__title">{task.title}</span>
+                      <span className="task-picker__box" aria-hidden="true">
+                        {done ? <Check size={11} /> : null}
+                      </span>
+                      <span className="task-picker__title">{ms.label}</span>
+                      {pending ? (
+                        <Badge tone={done ? 'green' : 'orange'}>{done ? 'Mark done' : 'Reopen'}</Badge>
+                      ) : ms.done ? (
+                        <span className="editor-prog__done-tag">Done</span>
+                      ) : null}
                     </button>
                   </li>
                 )
               })}
-              {projectTasks.length === 0 ? <li className="muted">No tasks in this project yet.</li> : null}
+              {milestones.length === 0 ? <li className="muted">No milestones in this project yet.</li> : null}
             </ul>
           </div>
 
           <div className="card card--flush">
-            <h3 className="card__title">Before publishing</h3>
-            <ul className="checklist">
-              {[
-                'Summary written for a non-technical reader',
-                'No secrets, tokens or internal URLs',
-                'Blockers have an owner',
-                'Update linked to the right project',
-              ].map((item) => (
-                <li key={item}><Check size={13} aria-hidden="true" />{item}</li>
-              ))}
-            </ul>
-            <p className="card__footnote">
-              Publishing in this demo only changes local state. Email delivery and client access arrive with the backend.
+            <div className="editor-prog__head">
+              <h3 className="card__title" style={{ margin: 0 }}>Tasks checklist</h3>
+              <Badge tone={allProjectTasks.length && effectiveTasksDone === allProjectTasks.length ? 'green' : 'blue'}>
+                {effectiveTasksDone}/{allProjectTasks.length}
+              </Badge>
+            </div>
+            <p className="card__desc">
+              Click tasks to mark them Completed &amp; add them to “What was completed” in one step.
             </p>
+            {milestones.length > 0 ? (
+              <div style={{ margin: '6px 0 8px' }}>
+                <Select
+                  id="checklist-milestone-filter"
+                  aria-label="Filter tasks checklist by milestone"
+                  value={taskMilestoneFilter}
+                  onChange={setTaskMilestoneFilter}
+                  options={checklistMilestoneOptions}
+                />
+              </div>
+            ) : null}
+            <ul className="task-picker task-picker--scroll">
+              {checklistTasks.map((task) => {
+                const done = isTaskEffectivelyDone(task)
+                const pending = taskOverrides[task.id] !== undefined
+                return (
+                  <li key={task.id}>
+                    <button
+                      type="button"
+                      className={`task-picker__item ${done ? 'is-checked' : ''} ${pending ? 'is-pending' : ''}`}
+                      onClick={() => toggleChecklistTask(task)}
+                      aria-pressed={done}
+                    >
+                      <span className="task-picker__box" aria-hidden="true">
+                        {done ? <Check size={11} /> : null}
+                      </span>
+                      <span className="task-picker__title">{task.title}</span>
+                      {pending ? (
+                        <Badge tone={done ? 'green' : 'orange'}>{done ? 'Mark done' : 'Reopen'}</Badge>
+                      ) : isTaskInitiallyDone(task) ? (
+                        <span className="editor-prog__done-tag">Done</span>
+                      ) : null}
+                    </button>
+                  </li>
+                )
+              })}
+              {checklistTasks.length === 0 ? (
+                <li className="muted">
+                  {taskMilestoneFilter === 'all' ? 'No tasks in this project yet.' : 'No tasks in this milestone.'}
+                </li>
+              ) : null}
+            </ul>
+            {pendingProgressCount > 0 ? (
+              <p className="card__footnote" style={{ color: 'var(--green)' }}>
+                {pendingProgressCount} progression change{pendingProgressCount === 1 ? '' : 's'} queued — will apply when you click Save draft or Publish.
+              </p>
+            ) : (
+              <p className="card__footnote">
+                Checking items here syncs your update and project progress together.
+              </p>
+            )}
             {isNew ? (
               <Button variant="secondary" icon={Plus} className="editor-side__new" onClick={() => navigate('/updates/new?project=' + form.projectId)}>
                 Start another
@@ -590,9 +784,16 @@ export function UpdateEditor({ updateId }) {
           <p className="publish-summary__title">{form.title || 'Untitled update'}</p>
           <p className="muted">{project?.name} · {project?.client}</p>
           <ul className="publish-summary__list">
-            <li><Check size={13} aria-hidden="true" /> Visible to clients through the mock share link</li>
-            <li><Check size={13} aria-hidden="true" /> Included in the project assistant’s context</li>
-            <li><Check size={13} aria-hidden="true" /> No email is sent and no public page is created</li>
+            <li><Check size={13} aria-hidden="true" /> Visible to clients in the Client Portal &amp; sent by email if configured</li>
+            <li><Check size={13} aria-hidden="true" /> Included in the project assistant &amp; Live Analysis context</li>
+            {pendingProgressCount > 0 ? (
+              <li>
+                <Check size={13} aria-hidden="true" /> Will also sync{' '}
+                {pendingTaskChanges.length > 0 ? `${pendingTaskChanges.length} task${pendingTaskChanges.length === 1 ? '' : 's'}` : ''}
+                {pendingTaskChanges.length > 0 && pendingMilestoneChanges.length > 0 ? ' & ' : ''}
+                {pendingMilestoneChanges.length > 0 ? `${pendingMilestoneChanges.length} milestone${pendingMilestoneChanges.length === 1 ? '' : 's'}` : ''}
+              </li>
+            ) : null}
           </ul>
         </div>
       </Modal>

@@ -776,6 +776,86 @@ export const draftTask = asyncHandler(async (req, res) => {
   });
 });
 
+export const draftAgentPrompt = asyncHandler(async (req, res) => {
+  const title = String(req.body.title || '').trim();
+  const description = String(req.body.description || '').trim();
+  if (!title && !description) {
+    throw new AppError('Add a task title or description first so AI can generate a coding prompt.', 400);
+  }
+  if (req.user.aiModules?.taskDrafting === false) {
+    throw new AppError('AI Task Drafting is turned off in Settings → AI & GitHub. Toggle it on anytime.', 403);
+  }
+
+  const { apiKey, byok, limit, remaining } = await resolveGroqAccess(req.user);
+
+  let projectContext = '';
+  const projectId = String(req.body.projectId || '').trim();
+  if (projectId) {
+    const project = await Project.findOne({
+      _id: projectId,
+      $or: [{ owner: req.user._id }, { collaborators: req.user._id }],
+    })
+      .select('name description repoUrl repoSummary')
+      .lean()
+      .catch(() => null);
+    if (project) {
+      projectContext = [
+        `Project: ${project.name}`,
+        project.description ? `Project overview: ${project.description}` : '',
+        project.repoSummary ? `Repo summary: ${project.repoSummary}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+    }
+  }
+  if (!projectContext && req.body.projectName) {
+    projectContext = `Project: ${String(req.body.projectName).trim()}`;
+  }
+
+  const milestoneLabel = String(req.body.milestoneLabel || '').trim();
+  const priority = String(req.body.priority || '').trim();
+
+  const messages = [
+    {
+      role: 'system',
+      content:
+        'You write crisp, ready-to-paste prompts for an AI coding agent (such as Cursor, Claude Code, Copilot, or Antigravity).\n' +
+        'Return ONLY the plain-text prompt (no markdown code fences around the whole output, no preamble).\n' +
+        'Structure it concisely with:\n' +
+        '1. Clear imperative goal\n' +
+        '2. Concrete implementation requirements (bullets)\n' +
+        '3. Constraints (keep changes minimal, preserve existing behavior, validate inputs/edge cases)\n' +
+        '4. Verification / "Done when:" checklist',
+    },
+    {
+      role: 'user',
+      content: [
+        projectContext,
+        milestoneLabel ? `Milestone: ${milestoneLabel}` : '',
+        priority ? `Priority: ${priority}` : '',
+        title ? `Task title: ${title}` : '',
+        description ? `Task description:\n${description}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
+    },
+  ];
+
+  const { model, content } = await runGroqWithFallback(apiKey, messages, { temperature: 0.25 });
+  const generated = String(content || '').trim();
+  if (!generated) {
+    throw new AppError('AI returned an empty prompt. Please try again.', 502);
+  }
+
+  res.json({
+    prompt: generated,
+    model,
+    byok,
+    aiRemaining: remaining,
+    aiLimit: limit,
+  });
+});
+
 export const draftTasks = asyncHandler(async (req, res) => {
   const projectId = String(req.body.projectId || '').trim();
   const milestoneLabel = String(req.body.milestoneLabel || '').trim();

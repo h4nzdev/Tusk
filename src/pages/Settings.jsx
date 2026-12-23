@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import {
   Bell,
   Bug,
   Check,
+  Download,
   Eye,
   EyeOff,
   KeyRound,
@@ -17,13 +18,14 @@ import {
   Sparkles,
   Sun,
   Trash2,
+  Upload,
   UserRound,
 } from 'lucide-react'
 import { GithubIcon } from '../components/GithubIcon.jsx'
 import { useApp } from '../state/store'
 import { useRouter } from '../lib/router'
-import { authService, getAuthToken } from '../services'
-import { Avatar, Badge, Button, Field, Modal, PinPad, Select, Switch, TabBar } from '../components/ui'
+import { authService, dataService, getAuthToken } from '../services'
+import { Avatar, Badge, Button, ConfirmModal, Field, Modal, PinPad, Select, Switch, TabBar } from '../components/ui'
 
 const SETTINGS_TABS = [
   { id: 'general', label: 'General', icon: UserRound },
@@ -55,6 +57,7 @@ export function Settings() {
     saveUsername,
     savePasscode,
     removePasscode,
+    refreshWorkspace,
   } = useApp()
   const { navigate, query, setQuery } = useRouter()
   const activeTab = SETTINGS_TABS.some((t) => t.id === query?.tab) ? query.tab : 'general'
@@ -76,6 +79,79 @@ export function Settings() {
   const [hasGroqKey, setHasGroqKey] = useState(() => Boolean(session?.groqKeyConfigured))
   const [devEmailAlerts, setDevEmailAlerts] = useState(() => session?.emailNotifications !== false)
   const [mailBusy, setMailBusy] = useState(false)
+  const [exportBusy, setExportBusy] = useState(false)
+  const [importBusy, setImportBusy] = useState(false)
+  const [importMode, setImportMode] = useState('merge')
+  const [pendingImport, setPendingImport] = useState(null)
+  const importInputRef = useRef(null)
+
+  const handleExportData = async () => {
+    if (exportBusy) return
+    if (!getAuthToken()) {
+      toast('Sign in first', 'error', 'Data export requires a backend session.')
+      return
+    }
+    setExportBusy(true)
+    try {
+      const payload = await dataService.exportWorkspace()
+      const date = new Date().toISOString().slice(0, 10)
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `tusk-export-${date}.json`
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      URL.revokeObjectURL(url)
+      toast('Workspace exported', 'success', `Downloaded tusk-export-${date}.json`)
+    } catch (err) {
+      toast('Export failed', 'error', err.message)
+    } finally {
+      setExportBusy(false)
+    }
+  }
+
+  const runImport = async (payload, mode) => {
+    setImportBusy(true)
+    try {
+      const res = await dataService.importWorkspace(payload, mode)
+      await refreshWorkspace()
+      const counts = res?.imported || {}
+      toast(
+        'Workspace imported',
+        'success',
+        `${counts.projects || 0} projects, ${counts.tasks || 0} tasks, ${counts.updates || 0} updates, ${counts.messages || 0} messages.`,
+      )
+    } catch (err) {
+      toast('Import failed', 'error', err.message)
+    } finally {
+      setImportBusy(false)
+      setPendingImport(null)
+    }
+  }
+
+  const handleImportFile = async (event) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    if (!getAuthToken()) {
+      toast('Sign in first', 'error', 'Data import requires a backend session.')
+      return
+    }
+    let parsed
+    try {
+      parsed = JSON.parse(await file.text())
+    } catch {
+      toast('Invalid JSON file', 'error', 'Select a valid Tusk export .json file.')
+      return
+    }
+    if (importMode === 'replace') {
+      setPendingImport({ payload: parsed, fileName: file.name })
+      return
+    }
+    await runImport(parsed, 'merge')
+  }
 
   const toggleDevEmailAlerts = async (enabled) => {
     setDevEmailAlerts(enabled)
@@ -704,6 +780,43 @@ export function Settings() {
           </section>
 
           <section className="card">
+            <h2 className="card__title">Data backup</h2>
+            <p className="card__desc">Export your owned projects, tasks, updates, and messages to a JSON file, or restore from one.</p>
+            <Field label="Import mode" htmlFor="data-import-mode">
+              <Select
+                id="data-import-mode"
+                value={importMode}
+                onChange={setImportMode}
+                options={[
+                  { value: 'merge', label: 'Merge (keep existing)' },
+                  { value: 'replace', label: 'Replace (overwrite owned)' },
+                ]}
+              />
+            </Field>
+            <input
+              ref={importInputRef}
+              type="file"
+              accept="application/json,.json"
+              onChange={handleImportFile}
+              style={{ display: 'none' }}
+            />
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <Button variant="secondary" size="sm" icon={Download} onClick={handleExportData} disabled={exportBusy || importBusy}>
+                {exportBusy ? 'Exporting…' : 'Export JSON'}
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={Upload}
+                onClick={() => importInputRef.current?.click()}
+                disabled={exportBusy || importBusy}
+              >
+                {importBusy ? 'Importing…' : 'Import JSON'}
+              </Button>
+            </div>
+          </section>
+
+          <section className="card">
             <h2 className="card__title">Account</h2>
             <ul className="account-list">
               <li>
@@ -743,6 +856,16 @@ export function Settings() {
           </section>
         </aside>
       </div>
+
+      <ConfirmModal
+        open={Boolean(pendingImport)}
+        onClose={() => { if (!importBusy) setPendingImport(null) }}
+        onConfirm={() => { if (pendingImport) runImport(pendingImport.payload, 'replace') }}
+        title="Replace existing workspace data?"
+        description={`Importing "${pendingImport?.fileName || 'backup.json'}" in Replace mode will permanently delete your current owned projects, tasks, updates, and messages before restoring.`}
+        confirmLabel={importBusy ? 'Importing…' : 'Replace & import'}
+        confirmIcon={Upload}
+      />
 
       <Modal
         open={pinModalOpen}

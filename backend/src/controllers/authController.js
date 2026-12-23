@@ -198,7 +198,7 @@ function getClientOrigin() {
   return (process.env.CLIENT_ORIGIN || 'http://localhost:5173').replace(/\/+$/, '');
 }
 
-export const getGoogleAuthUrl = asyncHandler(async (_req, res) => {
+export const getGoogleAuthUrl = asyncHandler(async (req, res) => {
   if (!process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) {
     throw new AppError(
       'Google OAuth is not configured yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to backend/.env.',
@@ -206,7 +206,8 @@ export const getGoogleAuthUrl = asyncHandler(async (_req, res) => {
     );
   }
 
-  const state = jwt.sign({ purpose: 'google-oauth' }, process.env.JWT_SECRET, { expiresIn: '10m' });
+  const mode = req.query.mode === 'popup' ? 'popup' : 'redirect';
+  const state = jwt.sign({ purpose: 'google-oauth', mode }, process.env.JWT_SECRET, { expiresIn: '10m' });
   const params = new URLSearchParams({
     client_id: process.env.GOOGLE_CLIENT_ID,
     redirect_uri: getGoogleCallbackUrl(),
@@ -223,15 +224,26 @@ export const googleCallback = asyncHandler(async (req, res) => {
   const origin = getClientOrigin();
   const { code, state, error: oauthError } = req.query;
 
-  if (oauthError || !code) {
-    return res.redirect(`${origin}/?auth_error=${encodeURIComponent(String(oauthError || 'cancelled'))}`);
-  }
-
+  let isPopup = false;
+  let stateValid = false;
   try {
     const payload = jwt.verify(String(state || ''), process.env.JWT_SECRET);
-    if (payload?.purpose !== 'google-oauth') throw new Error('bad state');
+    if (payload?.purpose === 'google-oauth') {
+      stateValid = true;
+      isPopup = payload.mode === 'popup';
+    }
   } catch {
-    return res.redirect(`${origin}/?auth_error=invalid_state`);
+    stateValid = false;
+  }
+
+  const popupQuery = isPopup ? '&oauth_popup=1' : '';
+
+  if (oauthError || !code) {
+    return res.redirect(`${origin}/?auth_error=${encodeURIComponent(String(oauthError || 'cancelled'))}${popupQuery}`);
+  }
+
+  if (!stateValid) {
+    return res.redirect(`${origin}/?auth_error=invalid_state${popupQuery}`);
   }
 
   try {
@@ -248,7 +260,7 @@ export const googleCallback = asyncHandler(async (req, res) => {
     });
     const tokenData = await tokenRes.json();
     if (!tokenRes.ok || !tokenData?.access_token) {
-      return res.redirect(`${origin}/?auth_error=token_exchange_failed`);
+      return res.redirect(`${origin}/?auth_error=token_exchange_failed${popupQuery}`);
     }
 
     const userRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
@@ -256,7 +268,7 @@ export const googleCallback = asyncHandler(async (req, res) => {
     });
     const info = await userRes.json();
     if (!userRes.ok || !info?.email || info.email_verified === false) {
-      return res.redirect(`${origin}/?auth_error=email_not_verified`);
+      return res.redirect(`${origin}/?auth_error=email_not_verified${popupQuery}`);
     }
 
     const email = String(info.email).toLowerCase();
@@ -285,8 +297,8 @@ export const googleCallback = asyncHandler(async (req, res) => {
     }
 
     const token = signToken(user);
-    return res.redirect(`${origin}/#oauth_token=${encodeURIComponent(token)}`);
+    return res.redirect(`${origin}/#oauth_token=${encodeURIComponent(token)}${popupQuery}`);
   } catch {
-    return res.redirect(`${origin}/?auth_error=google_signin_failed`);
+    return res.redirect(`${origin}/?auth_error=google_signin_failed${popupQuery}`);
   }
 });

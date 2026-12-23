@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import {
   CheckSquare,
+  Copy,
   FolderClosed,
   ListChecks,
   PenLine,
@@ -36,7 +37,7 @@ function parseDescriptionLines(text) {
 }
 
 export function TaskDetail({ taskId, projectId }) {
-  const { tasks, projects, profile, updateTask, deleteTask } = useApp()
+  const { tasks, projects, profile, updateTask, deleteTask, toast } = useApp()
   const { navigate } = useRouter()
   const [editOpen, setEditOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -170,6 +171,25 @@ export function TaskDetail({ taskId, projectId }) {
               </Button>
             </div>
           )}
+          {task.prompt ? (
+            <div style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
+                <h2 className="card__title" style={{ margin: 0 }}>Coding agent prompt</h2>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  icon={Copy}
+                  onClick={() => {
+                    navigator.clipboard?.writeText(task.prompt)
+                    toast('Prompt copied', 'success')
+                  }}
+                >
+                  Copy prompt
+                </Button>
+              </div>
+              <p className="task-detail-desc__p" style={{ whiteSpace: 'pre-wrap' }}>{task.prompt}</p>
+            </div>
+          ) : null}
         </section>
 
         <aside className="card task-detail-meta" aria-label="Task details">

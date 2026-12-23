@@ -8,7 +8,7 @@ export const autopilotService = {
   update(projectId, patch) {
     return apiRequest(`/autopilot/${encodeURIComponent(projectId)}`, {
       method: 'PATCH',
-      body: JSON.stringify(patch),
+      body: patch,
     })
   },
 
@@ -20,6 +20,18 @@ export const autopilotService = {
 
   runNow(projectId) {
     return apiRequest(`/autopilot/${encodeURIComponent(projectId)}/run`, {
+      method: 'POST',
+    })
+  },
+
+  runDigestNow(projectId) {
+    return apiRequest(`/autopilot/${encodeURIComponent(projectId)}/digest`, {
+      method: 'POST',
+    })
+  },
+
+  runWatchdogsNow(projectId) {
+    return apiRequest(`/autopilot/${encodeURIComponent(projectId)}/watchdogs`, {
       method: 'POST',
     })
   },

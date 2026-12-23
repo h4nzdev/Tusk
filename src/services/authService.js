@@ -21,8 +21,8 @@ export const authService = {
     return apiRequest('/auth/me')
   },
 
-  getGoogleUrl() {
-    return apiRequest('/auth/google/url', { auth: false })
+  getGoogleUrl({ popup = false } = {}) {
+    return apiRequest(`/auth/google/url${popup ? '?mode=popup' : ''}`, { auth: false })
   },
 
   saveGroqKey(apiKey) {

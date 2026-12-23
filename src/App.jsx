@@ -6,6 +6,7 @@ import { Sidebar, MobileDrawer, MobileNav } from './components/Sidebar'
 import { Topbar } from './components/Topbar'
 import { CommandPalette } from './components/CommandPalette'
 import { ToastStack, EmptyState, Modal, PinPad } from './components/ui'
+import { GlobalLoading } from './components/GlobalLoading'
 import { AuthScreen } from './components/AuthScreen'
 import { SplashScreen } from './components/SplashScreen'
 import { MascotTour, TOUR_KEY } from './components/MascotTour'
@@ -20,6 +21,7 @@ import { TaskDetail } from './pages/TaskDetail'
 import { Landing } from './pages/Landing'
 import { Updates, UpdateEditor } from './pages/Updates'
 import { GithubActivity } from './pages/GithubActivity'
+import { Automations } from './pages/Automations'
 import { Assistant } from './pages/Assistant'
 import { Sharing } from './pages/Sharing'
 import { Settings } from './pages/Settings'
@@ -482,7 +484,7 @@ function Workspace() {
     root === 'upgrade' ||
     root === 'projects' // project page allowed, but some tabs/actions are blocked below
 
-  if (needsPayment && (!allowedWhenUnpaid || blockedProjectTab || root === 'roadmap' || root === 'tasks' || root === 'updates' || root === 'assistant' || root === 'github' || root === 'sharing')) {
+  if (needsPayment && (!allowedWhenUnpaid || blockedProjectTab || root === 'roadmap' || root === 'tasks' || root === 'updates' || root === 'assistant' || root === 'github' || root === 'automations' || root === 'sharing')) {
     const msg =
       root === 'sharing' || projectTab === 'sharing'
         ? 'Sharing with a client is available after payment. You can still create 1 project for free.'
@@ -512,6 +514,8 @@ function Workspace() {
     else page = <UpdateEditor updateId={second} />
   } else if (root === 'github') {
     page = <GithubActivity />
+  } else if (root === 'automations') {
+    page = <Automations />
   } else if (root === 'assistant') {
     page = <Assistant />
   } else if (root === 'sharing') {
@@ -795,6 +799,7 @@ function Workspace() {
 export default function App() {
   return (
     <AppProvider>
+      <GlobalLoading />
       <Workspace />
     </AppProvider>
   )

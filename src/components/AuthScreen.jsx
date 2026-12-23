@@ -98,10 +98,9 @@ export function AuthScreen() {
     setError('')
     setGoogleBusy(true)
     const result = await socialLogin(provider)
-    if (result?.error) {
-      setError(result.error)
-      setGoogleBusy(false)
-    }
+    if (result?.redirecting) return
+    if (result?.error) setError(result.error)
+    setGoogleBusy(false)
   }
 
   const activeDoc = legalDoc ? LEGAL_DOCS[legalDoc] : null
@@ -134,7 +133,7 @@ export function AuthScreen() {
             <GoogleLogo />
             <span className="auth-social__text">
               <span className="auth-social__main">
-                <b>{googleBusy ? 'Redirecting to Google…' : 'Continue with Google'}</b>
+                <b>{googleBusy ? 'Complete sign-in in Google window…' : 'Continue with Google'}</b>
               </span>
               <span className="auth-social__sub">
                 {agreed

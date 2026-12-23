@@ -2,10 +2,14 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import {
   ArrowUp,
+  Brain,
   CheckCircle2,
+  FileSearch,
   FileText,
+  GitCommitHorizontal,
   GitPullRequest,
   ListChecks,
+  Loader2,
   Sparkles,
   SquarePen,
   UserRound,
@@ -579,19 +583,123 @@ function Message({ message, onConfirmTask, onCreateUpdateDraft, onOpenUpdate }) 
   )
 }
 
-function Loading() {
+function buildLoadingSteps(prompt = '', project = null) {
+  const lower = String(prompt || '').toLowerCase()
+  const mentionsGithub = /\b(push|pushed|commit|commits|pr|pull|repo|github|code|file|files|branch|diff)\b/.test(lower)
+  const mentionsDraft = /\b(draft|update|client|summary|summarize|summarise|report|recap)\b/.test(lower)
+  const repoName = project?.repo?.connected && project?.repo?.name ? project.repo.name : ''
+  const scopeLabel = project ? project.name : 'your workspace'
+
+  return [
+    {
+      id: 'think',
+      label: 'Thinking',
+      detail: 'Understanding your request…',
+      icon: Brain,
+    },
+    mentionsGithub || repoName
+      ? {
+          id: 'read-files',
+          label: 'Reading repository & files',
+          detail: repoName ? `Inspecting ${repoName} commits & changed files…` : 'Inspecting recent commits & changed files…',
+          icon: GitCommitHorizontal,
+        }
+      : {
+          id: 'read-workspace',
+          label: 'Reading project data',
+          detail: `Scanning tasks, milestones & updates in ${scopeLabel}…`,
+          icon: FileSearch,
+        },
+    {
+      id: 'analyze',
+      label: 'Cross-checking progress',
+      detail: `Matching open tasks and milestones for ${scopeLabel}…`,
+      icon: ListChecks,
+    },
+    {
+      id: 'generate',
+      label: mentionsDraft ? 'Generating summary & draft' : 'Generating summary',
+      detail: 'Composing answer and live workspace cards…',
+      icon: Sparkles,
+    },
+  ]
+}
+
+function Loading({ prompt = '', project = null }) {
+  const steps = useMemo(() => buildLoadingSteps(prompt, project), [prompt, project])
+  const [stepIndex, setStepIndex] = useState(0)
+  const [elapsedMs, setElapsedMs] = useState(0)
+
+  useEffect(() => {
+    const start = Date.now()
+    const tick = setInterval(() => {
+      const ms = Date.now() - start
+      setElapsedMs(ms)
+      if (ms < 650) setStepIndex(0)
+      else if (ms < 1650) setStepIndex(1)
+      else if (ms < 2850) setStepIndex(2)
+      else setStepIndex(3)
+    }, 120)
+    return () => clearInterval(tick)
+  }, [])
+
+  const active = steps[Math.min(stepIndex, steps.length - 1)]
+  const seconds = (elapsedMs / 1000).toFixed(1)
+
   return (
-    <div className="msg msg--assistant">
-      <span className="msg__avatar msg__avatar--ai" aria-hidden="true">
+    <motion.div
+      className="msg msg--assistant"
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+    >
+      <span className="msg__avatar msg__avatar--ai ai-loader__avatar" aria-hidden="true">
         <img src={mascot} alt="" className="assistant__mascot" />
+        <span className="ai-loader__pulse" />
       </span>
-      <div className="msg__content">
-        <div className="msg__bubble msg__bubble--typing" aria-label="Assistant is drafting a reply">
-          <span /><span /><span />
+      <div className="msg__content" style={{ flex: 1, maxWidth: 440 }}>
+        <div className="ai-loader" role="status" aria-live="polite" aria-label={`AI status: ${active.label}`}>
+          <div className="ai-loader__head">
+            <span className="ai-loader__orb" aria-hidden="true">
+              <Sparkles size={13} />
+            </span>
+            <span className="ai-loader__headline ai-loader__shimmer">{active.label}…</span>
+            <span className="ai-loader__timer tabular">{seconds}s</span>
+          </div>
+
+          <ol className="ai-loader__steps">
+            {steps.map((step, idx) => {
+              const Icon = step.icon
+              const state = idx < stepIndex ? 'done' : idx === stepIndex ? 'active' : 'pending'
+              return (
+                <li key={step.id} className={`ai-loader__step is-${state}`}>
+                  <span className="ai-loader__step-icon" aria-hidden="true">
+                    {state === 'done' ? (
+                      <CheckCircle2 size={13} />
+                    ) : state === 'active' ? (
+                      <Loader2 size={13} className="ai-loader__spin" />
+                    ) : (
+                      <Icon size={12} />
+                    )}
+                  </span>
+                  <span className="ai-loader__step-body">
+                    <span className="ai-loader__step-label">{step.label}</span>
+                    {state === 'active' ? (
+                      <span className="ai-loader__step-detail">{step.detail}</span>
+                    ) : null}
+                  </span>
+                </li>
+              )
+            })}
+          </ol>
+
+          <div className="ai-loader__skeleton" aria-hidden="true">
+            <span style={{ width: '92%' }} />
+            <span style={{ width: '68%' }} />
+          </div>
         </div>
-        <span className="msg__time">Reading project data…</span>
       </div>
-    </div>
+    </motion.div>
   )
 }
 
@@ -631,6 +739,7 @@ export function AssistantChat({ projectId, shareToken = '', compact = false, sta
   })
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
+  const [pendingPrompt, setPendingPrompt] = useState('')
   const scrollRef = useRef(null)
   const timerRef = useRef(null)
 
@@ -724,6 +833,7 @@ export function AssistantChat({ projectId, shareToken = '', compact = false, sta
       { id: `u-${Date.now()}`, role: 'user', text: value, time: stamp },
     ])
     setInput('')
+    setPendingPrompt(value)
     setLoading(true)
 
     if (getAuthToken() || shareToken) {
@@ -841,7 +951,7 @@ export function AssistantChat({ projectId, shareToken = '', compact = false, sta
               onOpenUpdate={(id) => navigate(`/updates/${id}`)}
             />
           ))}
-          {loading ? <Loading /> : null}
+          {loading ? <Loading key={pendingPrompt} prompt={pendingPrompt} project={project} /> : null}
         </div>
       </div>
 

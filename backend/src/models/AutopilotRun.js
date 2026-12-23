@@ -3,8 +3,12 @@ import mongoose from 'mongoose';
 const autopilotRunSchema = new mongoose.Schema(
   {
     project: { type: mongoose.Schema.Types.ObjectId, ref: 'Project', required: true, index: true },
-    trigger: { type: String, enum: ['webhook', 'manual'], default: 'webhook' },
-    event: { type: String, enum: ['push', 'pull_request'], default: 'push' },
+    trigger: { type: String, enum: ['webhook', 'poll', 'manual', 'schedule'], default: 'webhook' },
+    event: {
+      type: String,
+      enum: ['push', 'pull_request', 'weekly_digest', 'overdue_watchdog', 'stale_watchdog'],
+      default: 'push',
+    },
     repo: { type: String, default: '', trim: true },
     branch: { type: String, default: '', trim: true },
     commitSha: { type: String, default: '', trim: true },

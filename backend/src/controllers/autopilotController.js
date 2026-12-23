@@ -7,21 +7,39 @@ import { Project } from '../models/Project.js';
 import { User } from '../models/User.js';
 import { AutopilotRun } from '../models/AutopilotRun.js';
 import { emitToProject } from '../utils/socket.js';
-import { runAutopilotForProject, verifyGithubSignature } from '../services/autopilotService.js';
+import {
+  fetchLatestGithubPush,
+  runAutopilotForProject,
+  runWatchdogsForProject,
+  runWeeklyDigestForProject,
+  verifyGithubSignature,
+} from '../services/autopilotService.js';
 
 const GITHUB_API = 'https://api.github.com';
 
-function getWebhookUrl() {
-  const base = (
-    process.env.PUBLIC_API_URL ||
-    (process.env.GITHUB_CALLBACK_URL ? process.env.GITHUB_CALLBACK_URL.replace(/\/api\/github\/callback\/?$/i, '') : '') ||
-    `http://localhost:${process.env.PORT || 5000}`
-  ).replace(/\/+$/, '');
-  return `${base}/api/autopilot/webhook/github`;
-}
-
 function isLocalUrl(url) {
   return /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)(:|\/|$)/i.test(String(url || ''));
+}
+
+function getWebhookUrl(req = null) {
+  const envBase = (
+    process.env.PUBLIC_API_URL ||
+    (process.env.GITHUB_CALLBACK_URL ? process.env.GITHUB_CALLBACK_URL.replace(/\/api\/github\/callback\/?$/i, '') : '')
+  ).replace(/\/+$/, '');
+
+  if (envBase && !isLocalUrl(envBase)) {
+    return `${envBase}/api/autopilot/webhook/github`;
+  }
+
+  const reqHost = req?.get?.('x-forwarded-host') || req?.get?.('host') || '';
+  if (reqHost) {
+    const rawProto = String(req.headers?.['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+    const reqBase = `${rawProto}://${reqHost}`.replace(/\/+$/, '');
+    if (!isLocalUrl(reqBase)) return `${reqBase}/api/autopilot/webhook/github`;
+  }
+
+  const fallback = envBase || `http://localhost:${process.env.PORT || 5000}`;
+  return `${fallback}/api/autopilot/webhook/github`;
 }
 
 async function getAccessibleProject(projectId, userId, includeSecret = false) {
@@ -37,9 +55,9 @@ async function getAccessibleProject(projectId, userId, includeSecret = false) {
   return project;
 }
 
-function serializeAutopilot(project, decryptedSecret = '') {
+function serializeAutopilot(project, decryptedSecret = '', req = null) {
   const ap = project.autopilot || {};
-  const webhookUrl = getWebhookUrl();
+  const webhookUrl = getWebhookUrl(req);
   return {
     enabled: Boolean(ap.enabled),
     branch: ap.branch || '',
@@ -49,6 +67,12 @@ function serializeAutopilot(project, decryptedSecret = '') {
     webhookId: ap.webhookId || null,
     lastRunAt: ap.lastRunAt || null,
     lastCommitSha: ap.lastCommitSha || '',
+    weeklyDigestEnabled: Boolean(ap.weeklyDigestEnabled),
+    weeklyDigestDay: Number.isInteger(ap.weeklyDigestDay) ? ap.weeklyDigestDay : 5,
+    weeklyDigestMode: ap.weeklyDigestMode || 'draft',
+    lastDigestWeekKey: ap.lastDigestWeekKey || '',
+    overdueAlertsEnabled: ap.overdueAlertsEnabled !== false,
+    staleUpdateDays: Number.isFinite(Number(ap.staleUpdateDays)) ? Number(ap.staleUpdateDays) : 7,
     repoSlug: parseRepoSlug(project.repoUrl),
     webhookUrl,
     webhookSecret: decryptedSecret,
@@ -60,7 +84,7 @@ export const getAutopilot = asyncHandler(async (req, res) => {
   const project = await getAccessibleProject(req.params.projectId, req.user._id, true);
   const secret = decryptSecret(project.autopilot?.webhookSecret);
   const runs = await AutopilotRun.find({ project: project._id }).sort({ createdAt: -1 }).limit(20);
-  res.json({ autopilot: serializeAutopilot(project, secret), runs });
+  res.json({ autopilot: serializeAutopilot(project, secret, req), runs });
 });
 
 export const updateAutopilot = asyncHandler(async (req, res) => {
@@ -82,6 +106,23 @@ export const updateAutopilot = asyncHandler(async (req, res) => {
   if (['off', 'draft', 'publish'].includes(req.body.clientUpdateMode)) {
     current.clientUpdateMode = req.body.clientUpdateMode;
   }
+  if (req.body.weeklyDigestEnabled !== undefined) {
+    current.weeklyDigestEnabled = Boolean(req.body.weeklyDigestEnabled);
+  }
+  if (req.body.weeklyDigestDay !== undefined) {
+    const day = Number(req.body.weeklyDigestDay);
+    if (Number.isInteger(day) && day >= 0 && day <= 6) current.weeklyDigestDay = day;
+  }
+  if (['draft', 'publish'].includes(req.body.weeklyDigestMode)) {
+    current.weeklyDigestMode = req.body.weeklyDigestMode;
+  }
+  if (req.body.overdueAlertsEnabled !== undefined) {
+    current.overdueAlertsEnabled = Boolean(req.body.overdueAlertsEnabled);
+  }
+  if (req.body.staleUpdateDays !== undefined) {
+    const days = Number(req.body.staleUpdateDays);
+    if (Number.isFinite(days) && days >= 0 && days <= 30) current.staleUpdateDays = Math.round(days);
+  }
 
   project.autopilot = current;
   await project.save();
@@ -91,7 +132,7 @@ export const updateAutopilot = asyncHandler(async (req, res) => {
   if (clean.autopilot) delete clean.autopilot.webhookSecret;
   emitToProject(project._id, 'project:updated', { project: clean });
 
-  res.json({ autopilot: serializeAutopilot(project, secret) });
+  res.json({ autopilot: serializeAutopilot(project, secret, req) });
 });
 
 export const registerGithubWebhook = asyncHandler(async (req, res) => {
@@ -101,10 +142,10 @@ export const registerGithubWebhook = asyncHandler(async (req, res) => {
     throw new AppError('Link a GitHub repository to this project first.', 400);
   }
 
-  const webhookUrl = getWebhookUrl();
+  const webhookUrl = getWebhookUrl(req);
   if (isLocalUrl(webhookUrl)) {
     throw new AppError(
-      'GitHub webhooks require a public HTTPS URL. Set PUBLIC_API_URL in backend/.env for live push webhooks, or click "Run on latest push now" to test locally.',
+      'On localhost, GitHub cannot reach your computer directly — just turn Autopilot ON (Tusk auto-checks GitHub every 60s) or click "Run on latest push now". Webhooks activate once deployed on HTTPS.',
       400,
     );
   }
@@ -161,7 +202,7 @@ export const registerGithubWebhook = asyncHandler(async (req, res) => {
   await project.save();
 
   res.json({
-    autopilot: serializeAutopilot(project, secret),
+    autopilot: serializeAutopilot(project, secret, req),
     message: `GitHub webhook connected on ${slug}.`,
   });
 });
@@ -175,48 +216,17 @@ export const runNow = asyncHandler(async (req, res) => {
 
   const user = await User.findById(req.user._id).select('+githubAccessToken');
   const token = decryptSecret(user?.githubAccessToken);
-  const headers = {
-    Accept: 'application/vnd.github+json',
-    'User-Agent': 'Tusk-App',
-    'X-GitHub-Api-Version': '2022-11-28',
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-  };
 
-  const targetBranch = String(project.autopilot?.branch || '').trim();
-  const branchParam = targetBranch ? `&sha=${encodeURIComponent(targetBranch)}` : '';
-  const commitsRes = await fetch(`${GITHUB_API}/repos/${slug}/commits?per_page=5${branchParam}`, { headers });
-  const commitsRaw = await commitsRes.json().catch(() => null);
-  if (!commitsRes.ok || !Array.isArray(commitsRaw) || commitsRaw.length === 0) {
-    throw new AppError(
-      commitsRaw?.message || `Could not read commits from ${slug}. Check repo access or branch name.`,
-      commitsRes.status === 404 ? 404 : 502,
-    );
-  }
-
-  const commits = commitsRaw.map((c) => ({
-    sha: String(c.sha || '').slice(0, 7),
-    fullSha: String(c.sha || ''),
-    message: String(c.commit?.message || '').split('\n')[0],
-    author: c.author?.login || c.commit?.author?.name || 'developer',
-  }));
-
-  let changedFiles = [];
-  if (commits[0]?.fullSha) {
-    try {
-      const detailRes = await fetch(
-        `${GITHUB_API}/repos/${slug}/commits/${encodeURIComponent(commits[0].fullSha)}`,
-        { headers },
-      );
-      if (detailRes.ok) {
-        const detail = await detailRes.json().catch(() => null);
-        changedFiles = (Array.isArray(detail?.files) ? detail.files : [])
-          .map((f) => String(f.filename || ''))
-          .filter(Boolean)
-          .slice(0, 25);
-      }
-    } catch {
-      changedFiles = [];
-    }
+  let pushData;
+  try {
+    pushData = await fetchLatestGithubPush({
+      slug,
+      token,
+      branch: project.autopilot?.branch || '',
+    });
+  } catch (err) {
+    const status = err.status === 401 || err.status === 404 ? err.status : 502;
+    throw new AppError(err.message, status);
   }
 
   const run = await runAutopilotForProject({
@@ -224,13 +234,29 @@ export const runNow = asyncHandler(async (req, res) => {
     trigger: 'manual',
     event: 'push',
     repo: slug,
-    branch: targetBranch || 'default',
-    commits,
-    changedFiles,
-    author: commits[0]?.author || req.user.name || 'developer',
+    branch: pushData.branch,
+    commits: pushData.commits,
+    changedFiles: pushData.changedFiles,
+    author: pushData.commits[0]?.author || req.user.name || 'developer',
   });
 
   res.status(201).json({ run });
+});
+
+export const runDigestNow = asyncHandler(async (req, res) => {
+  const project = await getAccessibleProject(req.params.projectId, req.user._id);
+  const run = await runWeeklyDigestForProject({ project, trigger: 'manual' });
+  res.status(201).json({ run });
+});
+
+export const runWatchdogsNow = asyncHandler(async (req, res) => {
+  const project = await getAccessibleProject(req.params.projectId, req.user._id);
+  const result = await runWatchdogsForProject({ project, trigger: 'manual' });
+  const runs = [result.overdueRun, result.staleRun].filter(Boolean);
+  const summary = runs.length
+    ? runs.map((r) => r.summary).join(' ')
+    : 'All clear — no overdue tasks and client updates are up to date.';
+  res.json({ runs, summary, overdueCount: result.overdueCount, staleDaysSince: result.staleDaysSince });
 });
 
 export const githubWebhook = asyncHandler(async (req, res) => {

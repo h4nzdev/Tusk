@@ -164,7 +164,109 @@ await runStepAsync('Unit tests (backend utils & models)', async () => {
   assert.equal(matched.length, 1, 'Should match the one completed task');
   assert.equal(matched[0].taskId, 't1', 'Matched task ID must be t1');
 
-  console.log('  All unit assertions passed (secret, parseRepoSlug, mailer, User.toSafeObject, requirePaidPlan, autopilot).');
+  const fixedNow = new Date('2026-12-22T12:00:00Z');
+  assert.match(autopilotMod.getIsoWeekKey(fixedNow), /^\d{4}-W\d{2}$/, 'Week key must match YYYY-Www');
+
+  const overdueList = autopilotMod.findOverdueTasks(
+    [
+      { _id: 'o1', title: 'Past due open', status: 'In progress', dueDate: '2026-12-10T00:00:00Z' },
+      { _id: 'o2', title: 'Past due completed', status: 'Completed', dueDate: '2026-12-10T00:00:00Z' },
+      { _id: 'o3', title: 'Future task', status: 'To do', dueDate: '2026-12-30T00:00:00Z' },
+    ],
+    fixedNow,
+  );
+  assert.equal(overdueList.length, 1, 'Only open past-due task should be overdue');
+  assert.equal(overdueList[0]._id, 'o1');
+
+  const staleYes = autopilotMod.isProjectStale({
+    latestPublishedAt: '2026-12-10T00:00:00Z',
+    staleDays: 7,
+    now: fixedNow,
+  });
+  assert.equal(staleYes.stale, true, '12 days since update must be stale at 7d threshold');
+  const staleNo = autopilotMod.isProjectStale({
+    latestPublishedAt: '2026-12-20T00:00:00Z',
+    staleDays: 7,
+    now: fixedNow,
+  });
+  assert.equal(staleNo.stale, false, '2 days since update must not be stale');
+  const staleOff = autopilotMod.isProjectStale({
+    latestPublishedAt: '2026-01-01T00:00:00Z',
+    staleDays: 0,
+    now: fixedNow,
+  });
+  assert.equal(staleOff.stale, false, 'staleDays=0 must disable stale watchdog');
+
+  const analysisMod = await import(pathToFileURL(path.join(ROOT, 'src/lib/analysis.js')).href);
+  const sampleProjects = [
+    {
+      id: 'p1',
+      name: 'Acme Portal',
+      client: 'Acme',
+      status: 'In progress',
+      startDate: '2026-12-01',
+      repo: { connected: true, name: 'acme/portal' },
+      milestones: [
+        { id: 'm1', label: 'MVP', done: false },
+        { id: 'm2', label: 'Launch', done: false },
+      ],
+    },
+  ];
+  const sampleTasks = [
+    { id: 't1', projectId: 'p1', milestoneId: 'm1', title: 'Fix billing', status: 'In progress', priority: 'High', due: '2026-12-15' },
+  ];
+  const sampleUpdates = [
+    { id: 'u1', projectId: 'p1', title: 'Kickoff', status: 'published', publishedAt: '2026-12-12T12:00:00Z' },
+  ];
+  const sampleMessages = [
+    { id: 'msg1', projectId: 'p1', senderRole: 'client', senderName: 'Alex', text: 'Any update?', createdAt: '2026-12-20T12:00:00Z' },
+  ];
+
+  // 1) Detect working inside a project + exact days without update (10 days)
+  const projReport = analysisMod.analyzeWorkspace({
+    projects: sampleProjects,
+    tasks: sampleTasks,
+    updates: sampleUpdates,
+    messages: sampleMessages,
+    path: '/projects/p1',
+    segments: ['projects', 'p1'],
+    query: {},
+    now: fixedNow,
+  });
+  assert.equal(projReport.context.mode, 'project', 'Must detect active project work');
+  assert.ok(projReport.context.headline.includes('Acme Portal'), 'Headline must name current project');
+  assert.equal(projReport.projectBreakdown[0].daysSinceUpdate, 10, 'Exact days since update must be 10');
+  assert.ok(projReport.insights.some((i) => i.id === 'stale-p1' && i.title.includes('10 days')), 'Must flag 10 days without update');
+  assert.ok(projReport.insights.some((i) => i.id === 'reply-p1'), 'Must flag unanswered client message');
+  assert.equal(projReport.stats.overdueCount, 1, 'Must count 1 overdue task');
+
+  // 2) Detect Board / Grid mode on /tasks?view=board and Grid mode on /projects
+  const boardReport = analysisMod.analyzeWorkspace({
+    projects: sampleProjects,
+    tasks: sampleTasks,
+    updates: sampleUpdates,
+    messages: [],
+    path: '/tasks',
+    segments: ['tasks'],
+    query: { view: 'board' },
+    now: fixedNow,
+  });
+  assert.equal(boardReport.context.mode, 'board', 'Must detect Tasks Board/Grid mode');
+  assert.ok(boardReport.context.modeLabel.includes('Board / Grid'), 'Label must indicate Board / Grid mode');
+
+  const gridReport = analysisMod.analyzeWorkspace({
+    projects: sampleProjects,
+    tasks: sampleTasks,
+    updates: sampleUpdates,
+    messages: [],
+    path: '/projects',
+    segments: ['projects'],
+    query: {},
+    now: fixedNow,
+  });
+  assert.equal(gridReport.context.mode, 'grid', 'Must detect Projects Grid mode');
+
+  console.log('  All unit assertions passed (secret, parseRepoSlug, mailer, User.toSafeObject, requirePaidPlan, autopilot, analysis).');
 });
 
 // 5. Security hygiene check (.env files must not be tracked by git)

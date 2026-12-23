@@ -50,6 +50,64 @@ The API runs on `http://localhost:5000` by default.
 - `POST /api/bugs` - create bug report
 - `GET /api/bugs` - admin list bug reports
 - `PATCH /api/bugs/:id` - admin update bug report
+- `GET /api/data/export` - export authenticated developer's workspace data as a JSON file
+- `POST /api/data/import?mode=merge|replace` - restore workspace data from an exported JSON file
+
+## Data Export & Import
+
+Authenticated developers can export their owned workspace data (`projects`, `tasks`, `updates`, and `messages`) to a versioned JSON file and restore it later.
+
+### Export to a file
+
+```bash
+curl -H "Authorization: Bearer <TOKEN>" \
+  http://localhost:5000/api/data/export \
+  -o tusk-backup.json
+```
+
+The endpoint returns `Content-Disposition: attachment; filename="tusk-export-YYYY-MM-DD.json"` with this structure:
+
+```json
+{
+  "version": 1,
+  "exportedAt": "2026-12-23T06:00:00.000Z",
+  "data": {
+    "projects": [],
+    "tasks": [],
+    "updates": [],
+    "messages": []
+  }
+}
+```
+
+Sensitive fields (`sharePasscode`, `autopilot.webhookSecret`) and user IDs are stripped from exports.
+
+### Import from a file
+
+```bash
+# Merge into existing workspace (default)
+curl -X POST \
+  -H "Authorization: Bearer <TOKEN>" \
+  -H "Content-Type: application/json" \
+  --data-binary @tusk-backup.json \
+  http://localhost:5000/api/data/import
+
+# Replace existing owned workspace data before restoring
+curl -X POST \
+  -H "Authorization: Bearer <TOKEN>" \
+  -H "Content-Type: application/json" \
+  --data-binary @tusk-backup.json \
+  "http://localhost:5000/api/data/import?mode=replace"
+```
+
+- All restored records are assigned to the authenticated user with freshly generated MongoDB IDs, while preserving project and milestone relationships across tasks, updates, and messages.
+- Request bodies are subject to the server's `1mb` JSON limit.
+
+## Tests
+
+```bash
+npm test
+```
 
 ## Notes
 

@@ -9,6 +9,7 @@ import {
   LayoutGrid,
   Settings,
   Share2,
+  Workflow,
   X,
 } from 'lucide-react'
 import { GithubIcon } from './GithubIcon.jsx'
@@ -50,6 +51,7 @@ const NAV = [
     label: 'Development',
     items: [
       { to: '/github', label: 'GitHub Activity', icon: GithubIcon },
+      { to: '/automations', label: 'Automations', icon: Workflow },
       { to: '/sharing', label: 'Shared Access', icon: Share2 },
     ],
   },

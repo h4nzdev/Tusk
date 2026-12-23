@@ -32,9 +32,9 @@ export function IconButton({ label, icon: Icon, className = '', ...props }) {
   )
 }
 
-export function Badge({ tone = 'gray', children, dot = false, className = '' }) {
+export function Badge({ tone = 'gray', children, dot = false, className = '', ...props }) {
   return (
-    <span className={`badge badge--${tone} ${className}`}>
+    <span className={`badge badge--${tone} ${className}`} {...props}>
       {dot ? <span className="badge__dot" aria-hidden="true" /> : null}
       {children}
     </span>

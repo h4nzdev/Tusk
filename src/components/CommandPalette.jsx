@@ -10,6 +10,7 @@ import {
   Search,
   Share2,
   Sparkles,
+  Workflow,
 } from 'lucide-react'
 import { GithubIcon } from './GithubIcon.jsx'
 import { useApp } from '../state/store'
@@ -21,6 +22,7 @@ const PAGES = [
   { to: '/tasks', label: 'Tasks', hint: 'List and board', icon: CircleCheck },
   { to: '/updates', label: 'Updates', hint: 'Published and drafts', icon: FileText },
   { to: '/github', label: 'GitHub Activity', hint: 'Commits, PRs, issues', icon: GithubIcon },
+  { to: '/automations', label: 'Automations', hint: 'If-this-then-that rules', icon: Workflow },
   { to: '/sharing', label: 'Shared Access', hint: 'Client links', icon: Share2 },
 ]
 

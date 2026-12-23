@@ -39,6 +39,14 @@ export const assistantService = {
     }).then(emitAiUsage)
   },
 
+  draftAgentPrompt({ title = '', description = '', projectId = '', projectName = '', milestoneLabel = '', priority = '' }) {
+    return apiRequest('/assistant/draft-agent-prompt', {
+      method: 'POST',
+      body: { title, description, projectId, projectName, milestoneLabel, priority },
+      loadingLabel: 'Generating prompt…',
+    }).then(emitAiUsage)
+  },
+
   analyzeRepo(repoUrl) {
     return apiRequest('/assistant/analyze-repo', {
       method: 'POST',

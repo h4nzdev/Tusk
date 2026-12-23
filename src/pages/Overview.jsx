@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import {
+  Activity,
   ArrowRight,
   ArrowUpRight,
   CalendarDays,
@@ -12,7 +13,6 @@ import {
   FolderClosed,
   GitPullRequestArrow,
   Layers,
-  ListChecks,
   Play,
   Plus,
   Zap,
@@ -37,6 +37,7 @@ import {
 } from '../lib/derive'
 import { Avatar, Badge, Button, Select } from '../components/ui'
 import { TaskDialog } from '../components/TaskParts'
+import { AnalysisPanel } from '../components/Analysis'
 import { GithubIcon } from '../components/GithubIcon.jsx'
 
 const PRIORITY_RANK = { Urgent: 0, High: 1, Medium: 2, Low: 3 }
@@ -515,65 +516,137 @@ export function Overview() {
         )}
       </section>
 
-      {/* Bottom detail rows (keep existing info, compact) */}
+      {/* Built-in Live Workspace Analysis */}
+      <section className="card home-analysis js-reveal" aria-label="Workspace analysis">
+        <div className="home-analysis__head">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+            <span className="analysis-drawer__icon" aria-hidden="true">
+              <Activity size={16} />
+            </span>
+            <div>
+              <h2 className="home-section__title" style={{ margin: 0 }}>Live Workspace Analysis</h2>
+              <p className="card__desc" style={{ margin: '2px 0 0' }}>
+                Built-in real-time summary of project freshness, overdue work, and active workspace context.
+              </p>
+            </div>
+          </div>
+        </div>
+        <AnalysisPanel navigate={navigate} embedded />
+      </section>
+
+      {/* Bottom detail rows (3 consistent overview cards) */}
       <div className="home-details js-reveal">
         <section className="card home-detail">
-          <h3 className="home-detail__title">Projects needing attention</h3>
-          <p className="home-detail__desc">Overdue work fits here first.</p>
-          {overdueTasks.length === 0 ? (
-            <p className="muted">Nothing overdue. All open tasks are on track.</p>
-          ) : (
-            <ul className="home-attention">
-              {overdueTasks.slice(0, 3).map((task) => {
-                const project = projects.find((p) => p.id === task.projectId)
-                return (
-                  <li key={task.id}>
-                    <button type="button" className="home-attention__item" onClick={() => openDialogFor(task)}>
-                      <CircleAlert size={15} aria-hidden="true" className="home-attention__icon" />
-                      <span>
-                        <span className="home-attention__title">{task.title}</span>
-                        <span className="home-attention__meta">{project?.name} · Overdue {formatDue(task.due)}</span>
-                      </span>
-                    </button>
-                  </li>
-                )
-              })}
-            </ul>
-          )}
-          <button type="button" className="link-btn" onClick={() => navigate('/projects')}>All projects</button>
-        </section>
-
-        <section className="card home-detail">
-          <h3 className="home-detail__title">Recent update</h3>
-          <p className="home-detail__desc">The last note you wrote or published.</p>
-          {recentUpdate ? (
-            <button type="button" className="home-update" onClick={() => navigate(`/updates/${recentUpdate.id}/edit`)}>
-              <span className="home-update__title">{recentUpdate.title}</span>
-              <span className="home-update__meta">
-                {recentUpdate.status === 'published' ? 'Published' : 'Draft'} · {formatDate(recentUpdate.updatedAt, { withYear: true })}
-              </span>
-              <span className="home-update__summary">{recentUpdate.summary || 'No summary yet.'}</span>
-            </button>
-          ) : (
-            <p className="muted">No updates yet.</p>
-          )}
-          <button type="button" className="link-btn" onClick={() => navigate(hasProjects ? '/updates/new' : '/projects')}>
-            {hasProjects ? 'Write an update' : 'Create a project first'}
-          </button>
-        </section>
-
-        <section className="card home-detail">
-          <h3 className="home-detail__title">Latest activity</h3>
-          <p className="home-detail__desc">Mock only. No live GitHub sync.</p>
-          <p className="muted">No repository activity yet. Add a repository name on a project to record it.</p>
-          <div className="home-detail__links">
-            <button type="button" className="link-btn" onClick={() => navigate('/github')}>
-              <GithubIcon size={13} aria-hidden="true" /> GitHub activity
-            </button>
-            <button type="button" className="link-btn" onClick={() => navigate('/assistant')}>
-              Ask the assistant
-            </button>
+          <div className="home-detail__head">
+            <h3 className="home-detail__title">Projects needing attention</h3>
+            <Badge tone={overdueTasks.length > 0 ? 'red' : 'green'}>
+              {overdueTasks.length > 0 ? `${overdueTasks.length} overdue` : 'On track'}
+            </Badge>
           </div>
+          <p className="home-detail__desc">Overdue work surfaces here first.</p>
+          <div className="home-detail__body">
+            {overdueTasks.length === 0 ? (
+              <p className="muted">Nothing overdue. All open tasks are on track.</p>
+            ) : (
+              <ul className="home-attention">
+                {overdueTasks.slice(0, 3).map((task) => {
+                  const project = projects.find((p) => p.id === task.projectId)
+                  return (
+                    <li key={task.id}>
+                      <button type="button" className="home-attention__item" onClick={() => openDialogFor(task)}>
+                        <CircleAlert size={15} aria-hidden="true" className="home-attention__icon" />
+                        <span>
+                          <span className="home-attention__title">{task.title}</span>
+                          <span className="home-attention__meta">{project?.name} · Overdue {formatDue(task.due)}</span>
+                        </span>
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </div>
+          <div className="home-detail__foot">
+            <button type="button" className="link-btn" onClick={() => navigate('/projects')}>All projects</button>
+            {overdueTasks.length > 0 ? (
+              <button type="button" className="link-btn" onClick={() => navigate('/tasks?view=list')}>Review overdue</button>
+            ) : null}
+          </div>
+        </section>
+
+        <section className="card home-detail">
+          <div className="home-detail__head">
+            <h3 className="home-detail__title">Recent update</h3>
+            <Badge tone={recentUpdate ? (recentUpdate.status === 'published' ? 'green' : 'orange') : 'gray'}>
+              {recentUpdate ? (recentUpdate.status === 'published' ? 'Published' : 'Draft') : 'None'}
+            </Badge>
+          </div>
+          <p className="home-detail__desc">The last note you wrote or published.</p>
+          <div className="home-detail__body">
+            {recentUpdate ? (
+              <button type="button" className="home-update" onClick={() => navigate(`/updates/${recentUpdate.id}/edit`)}>
+                <span className="home-update__title">{recentUpdate.title}</span>
+                <span className="home-update__meta">
+                  {projects.find((p) => p.id === recentUpdate.projectId)?.name ?? 'Project'} · {formatDate(recentUpdate.updatedAt, { withYear: true })}
+                </span>
+                <span className="home-update__summary">{recentUpdate.summary || 'No summary yet.'}</span>
+              </button>
+            ) : (
+              <p className="muted">No updates yet. Write a progress note to keep your client in the loop.</p>
+            )}
+          </div>
+          <div className="home-detail__foot">
+            <button type="button" className="link-btn" onClick={() => navigate(hasProjects ? '/updates/new' : '/projects')}>
+              {hasProjects ? 'Write an update' : 'Create a project first'}
+            </button>
+            {updates.length > 0 ? (
+              <button type="button" className="link-btn" onClick={() => navigate('/updates')}>All updates</button>
+            ) : null}
+          </div>
+        </section>
+
+        <section className="card home-detail">
+          {(() => {
+            const linkedRepos = projects.filter((p) => p.repo?.connected && p.repo?.name)
+            return (
+              <>
+                <div className="home-detail__head">
+                  <h3 className="home-detail__title">GitHub &amp; Autopilot</h3>
+                  <Badge tone={linkedRepos.length > 0 ? 'blue' : 'gray'}>
+                    {linkedRepos.length > 0 ? `${linkedRepos.length} linked` : 'Not linked'}
+                  </Badge>
+                </div>
+                <p className="home-detail__desc">Connected repositories synced with Tusk.</p>
+                <div className="home-detail__body">
+                  {linkedRepos.length === 0 ? (
+                    <p className="muted">No repositories linked yet. Connect a GitHub repo on a project to enable commits &amp; Autopilot.</p>
+                  ) : (
+                    <ul className="home-attention">
+                      {linkedRepos.slice(0, 3).map((proj) => (
+                        <li key={proj.id}>
+                          <button type="button" className="home-attention__item" onClick={() => navigate(`/projects/${proj.id}/autopilot`)}>
+                            <GithubIcon size={14} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2, color: 'var(--blue)' }} />
+                            <span>
+                              <span className="home-attention__title">{proj.name}</span>
+                              <span className="home-attention__meta mono">{proj.repo.name}</span>
+                            </span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+                <div className="home-detail__foot">
+                  <button type="button" className="link-btn" onClick={() => navigate('/github')}>
+                    <GithubIcon size={13} aria-hidden="true" /> GitHub activity
+                  </button>
+                  <button type="button" className="link-btn" onClick={() => navigate('/automations')}>
+                    Automations
+                  </button>
+                </div>
+              </>
+            )
+          })()}
         </section>
       </div>
 

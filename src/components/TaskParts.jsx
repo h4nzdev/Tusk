@@ -1,19 +1,20 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'framer-motion'
-import { Check, ChevronDown, Circle, CircleDot, Sparkles, Trash2, Wand2 } from 'lucide-react'
+import { Check, ChevronDown, Circle, CircleDot, Copy, Sparkles, Trash2, Wand2 } from 'lucide-react'
 import { GithubIcon } from './GithubIcon.jsx'
 import { priorities, taskStatuses } from '../data/mock'
 import { assignee, dueState, formatDue, initialsForName, isOverdue, PRIORITY_TONE, STATUS_TONE } from '../lib/derive'
 import { useApp } from '../state/store'
 import { assistantService, getAuthToken } from '../services'
-import { Avatar, Badge, Button, DatePicker, Field, Modal, Select } from './ui'
+import { Avatar, Badge, Button, DatePicker, Field, Modal, Select, Switch } from './ui'
 
 function emptyForm(projectId, profile, projects, milestoneId = '') {
   const firstProjectId = projectId ?? projects?.[0]?.id ?? ''
   return {
     title: '',
     description: '',
+    prompt: '',
     projectId: firstProjectId,
     milestoneId: milestoneId ?? '',
     status: 'To do',
@@ -92,6 +93,19 @@ function parseTaskWithMockAI(raw) {
   return { title, description, priority, status, due, github }
 }
 
+function buildFallbackAgentPrompt({ title, description, projectName, milestoneLabel }) {
+  const cleanTitle = String(title || '').trim()
+  const cleanDesc = String(description || '').trim()
+  return [
+    `Implement: ${cleanTitle || 'this task'}${projectName ? ` in ${projectName}` : ''}${milestoneLabel ? ` (Milestone: ${milestoneLabel})` : ''}.`,
+    cleanDesc ? `\nRequirements:\n${cleanDesc}` : '',
+    '\nConstraints:\n- Keep changes minimal and consistent with existing codebase patterns.\n- Preserve existing behavior for unaffected flows.\n- Handle edge cases and validation cleanly.',
+    '\nDone when:\n- Feature works as described\n- Lint and build/tests pass with no errors',
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
 export function TaskDialog({ open, onClose, task, defaultProjectId, defaultMilestoneId = '' }) {
   const { projects, createTask, updateTask, deleteTask, toast, profile } = useApp()
   const [form, setForm] = useState(() => emptyForm(defaultProjectId, profile, projects, defaultMilestoneId))
@@ -99,6 +113,8 @@ export function TaskDialog({ open, onClose, task, defaultProjectId, defaultMiles
   const [aiInput, setAiInput] = useState('')
   const [aiBusy, setAiBusy] = useState(false)
   const [aiFilled, setAiFilled] = useState(false)
+  const [wantPrompt, setWantPrompt] = useState(false)
+  const [promptBusy, setPromptBusy] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
 
   useEffect(() => {
@@ -107,11 +123,14 @@ export function TaskDialog({ open, onClose, task, defaultProjectId, defaultMiles
     setAiInput('')
     setAiBusy(false)
     setAiFilled(false)
+    setPromptBusy(false)
     setConfirmDelete(false)
     if (task) {
+      setWantPrompt(Boolean(task.prompt))
       setForm({
         title: task.title,
         description: task.description ?? '',
+        prompt: task.prompt ?? '',
         projectId: task.projectId,
         milestoneId: task.milestoneId ?? '',
         status: task.status,
@@ -121,6 +140,7 @@ export function TaskDialog({ open, onClose, task, defaultProjectId, defaultMiles
         github: task.github?.ref ?? '',
       })
     } else {
+      setWantPrompt(false)
       setForm(emptyForm(defaultProjectId, profile, projects, defaultMilestoneId))
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -182,6 +202,45 @@ export function TaskDialog({ open, onClose, task, defaultProjectId, defaultMiles
     }, 320)
   }
 
+  const generateAgentPrompt = async (currentForm = form) => {
+    const cleanTitle = (currentForm.title || '').trim()
+    const cleanDesc = (currentForm.description || '').trim()
+    if (!cleanTitle && !cleanDesc) {
+      toast('Add a title or description first', 'error', 'Enter what the task is about so we can generate a coding prompt.')
+      return
+    }
+    const selectedProject = projects.find((p) => p.id === currentForm.projectId)
+    const selectedMilestone = selectedProject?.milestones?.find((m) => m.id === currentForm.milestoneId)
+    const params = {
+      title: cleanTitle,
+      description: cleanDesc,
+      projectId: currentForm.projectId || '',
+      projectName: selectedProject?.name || '',
+      milestoneLabel: selectedMilestone?.label || '',
+      priority: currentForm.priority || '',
+    }
+
+    if (!getAuthToken()) {
+      setForm((cur) => ({ ...cur, prompt: buildFallbackAgentPrompt(params) }))
+      toast('Coding prompt generated', 'success')
+      return
+    }
+
+    setPromptBusy(true)
+    try {
+      const res = await assistantService.draftAgentPrompt(params)
+      if (res?.prompt) {
+        setForm((cur) => ({ ...cur, prompt: res.prompt }))
+        toast('Coding prompt generated', 'success')
+      }
+    } catch {
+      setForm((cur) => ({ ...cur, prompt: buildFallbackAgentPrompt(params) }))
+      toast('Generated template prompt', 'neutral', 'AI unavailable — filled a structured coding prompt instead.')
+    } finally {
+      setPromptBusy(false)
+    }
+  }
+
   const submit = (event) => {
     event.preventDefault()
     if (!form.title.trim()) {
@@ -194,6 +253,7 @@ export function TaskDialog({ open, onClose, task, defaultProjectId, defaultMiles
     }
     const payload = {
       ...form,
+      prompt: wantPrompt && form.prompt.trim() ? form.prompt.trim() : null,
       github: form.github ? { type: 'ref', ref: form.github, title: form.github } : null,
     }
     if (task) {
@@ -322,6 +382,55 @@ export function TaskDialog({ open, onClose, task, defaultProjectId, defaultMiles
             placeholder="Add context, acceptance notes, or links…"
           />
         </Field>
+        <Switch
+          checked={wantPrompt}
+          onChange={(checked) => {
+            setWantPrompt(checked)
+            if (!checked) {
+              setForm((current) => ({ ...current, prompt: '' }))
+            } else if (!form.prompt.trim() && (form.title.trim() || form.description.trim())) {
+              void generateAgentPrompt(form)
+            }
+          }}
+          label="Do you want a prompt for this?"
+          hint="Auto-generates a ready-to-paste coding prompt for your AI agent."
+        />
+        {wantPrompt ? (
+          <Field label="Coding agent prompt" htmlFor="task-prompt">
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginBottom: 6 }}>
+              {form.prompt.trim() ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon={Copy}
+                  onClick={() => {
+                    navigator.clipboard?.writeText(form.prompt)
+                    toast('Prompt copied', 'success')
+                  }}
+                >
+                  Copy
+                </Button>
+              ) : null}
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={Wand2}
+                disabled={promptBusy}
+                onClick={() => generateAgentPrompt(form)}
+              >
+                {promptBusy ? 'Generating…' : form.prompt.trim() ? 'Regenerate prompt' : 'Generate prompt'}
+              </Button>
+            </div>
+            <textarea
+              id="task-prompt"
+              className="input input--textarea"
+              rows={5}
+              value={form.prompt}
+              onChange={set('prompt')}
+              placeholder={promptBusy ? 'Generating coding prompt…' : 'Generated coding prompt will appear here (editable)…'}
+            />
+          </Field>
+        ) : null}
         <div className="form-grid">
           <Field label="Project" htmlFor="task-project">
             <Select

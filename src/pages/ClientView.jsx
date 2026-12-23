@@ -311,7 +311,11 @@ export function ClientView({ projectId }) {
     try {
       const res = await clientService.postMessage(projectId, { text, senderName })
       const msg = mapApiMessage(res.message)
-      setRemote((current) => (current ? { ...current, messages: [...current.messages, msg] } : current))
+      setRemote((current) =>
+        current && !current.messages.some((m) => m.id === msg.id)
+          ? { ...current, messages: [...current.messages, msg] }
+          : current,
+      )
     } catch (err) {
       toast('Could not send message', 'error', err.message)
     }
@@ -554,7 +558,10 @@ export function ClientView({ projectId }) {
         const res = await clientService.addTasks(shareToken, { milestoneId: milestone.id, titles })
         const created = (res?.tasks || []).map((t) => mapApiTask(t))
         if (created.length) {
-          setRemote((current) => (current ? { ...current, tasks: [...created, ...current.tasks] } : current))
+          const ids = new Set(created.map((t) => t.id))
+          setRemote((current) =>
+            current ? { ...current, tasks: [...created, ...current.tasks.filter((t) => !ids.has(t.id))] } : current,
+          )
         }
         toast(`Added ${created.length} task${created.length === 1 ? '' : 's'}`, 'success', milestone.label)
       }
