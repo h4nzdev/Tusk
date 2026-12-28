@@ -255,8 +255,18 @@ export function Overview() {
             whileHover={{ y: -2 }}
             transition={{ type: 'spring', stiffness: 300, damping: 24 }}
           >
-            <Zap className="hero-task__watermark" aria-hidden="true" />
+            {currentOverdue ? (
+              <CircleAlert className="hero-task__watermark" aria-hidden="true" />
+            ) : (
+              <Zap className="hero-task__watermark" aria-hidden="true" />
+            )}
             <div className="hero-task__top">
+              {currentOverdue ? (
+                <span className="hero-task__alert-pill">
+                  <span className="hero-task__alert-dot" aria-hidden="true" />
+                  Overdue · {formatDue(currentTask.due)}
+                </span>
+              ) : null}
               {currentProject ? (
                 <button
                   type="button"
@@ -270,7 +280,7 @@ export function Overview() {
               ) : null}
               <p className="hero-task__meta">
                 {currentTask.status}
-                {currentOverdue ? ` · Overdue ${formatDue(currentTask.due)}` : currentTask.due ? ` · Due ${formatDue(currentTask.due)}` : ''}
+                {!currentOverdue && currentTask.due ? ` · Due ${formatDue(currentTask.due)}` : ''}
               </p>
             </div>
             <h2 className="hero-task__title" title={currentTask.title}>{currentTask.title}</h2>
@@ -290,6 +300,7 @@ export function Overview() {
                 <Avatar person={person} size={24} />
               </span>
               <span className="hero-task__foot-text">
+                {currentOverdue ? <Clock3 size={14} aria-hidden="true" /> : null}
                 {relativeDays(currentTask.due) ?? 'No due date'} · {currentProject?.name ?? ''}
               </span>
               <div className="hero-task__actions">

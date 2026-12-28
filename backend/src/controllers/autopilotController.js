@@ -14,6 +14,7 @@ import {
   runWeeklyDigestForProject,
   verifyGithubSignature,
 } from '../services/autopilotService.js';
+import { dispatchWorkflowTrigger } from '../services/workflowEngine.js';
 
 const GITHUB_API = 'https://api.github.com';
 
@@ -345,6 +346,11 @@ export const githubWebhook = asyncHandler(async (req, res) => {
         author,
       });
       runs.push(run._id.toString());
+      void dispatchWorkflowTrigger({
+        triggerType: event === 'pull_request' ? 'pr_merged' : 'github_push',
+        project,
+        payload: { repo: slug, branch, commits, changedFiles, author },
+      });
     } catch (err) {
       await AutopilotRun.create({
         project: project._id,

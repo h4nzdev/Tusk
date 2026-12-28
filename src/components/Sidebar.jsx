@@ -7,6 +7,7 @@ import {
   FolderClosed,
   GitFork,
   LayoutGrid,
+  PenTool,
   Settings,
   Share2,
   Workflow,
@@ -52,6 +53,7 @@ const NAV = [
     items: [
       { to: '/github', label: 'GitHub Activity', icon: GithubIcon },
       { to: '/automations', label: 'Automations', icon: Workflow },
+      { to: '/tools', label: 'Tools', icon: PenTool },
       { to: '/sharing', label: 'Shared Access', icon: Share2 },
     ],
   },

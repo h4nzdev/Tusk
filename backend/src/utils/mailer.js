@@ -115,6 +115,84 @@ export async function sendEmail({ to, subject, html, text, throwOnError = false 
   }
 }
 
+export async function sendCustomEmail({ provider = 'Resend', apiKey = '', from = '', to, subject, html, text }) {
+  const recipient = String(to || '').trim();
+  if (!recipient || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) {
+    return { sent: false, skipped: true, reason: 'invalid_recipient' };
+  }
+  const cleanKey = String(apiKey || '').trim();
+  if (!cleanKey) {
+    return sendEmail({ to: recipient, subject, html, text });
+  }
+  const sender = String(from || '').trim() || process.env.EMAIL_FROM || 'Tusk <onboarding@resend.dev>';
+  const kind = String(provider || 'Resend').toLowerCase();
+
+  if (kind.includes('resend')) {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${cleanKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: sender, to: [recipient], subject, html, text }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.message || `Resend failed (${res.status})`);
+    }
+    return { sent: true, provider: 'resend-custom' };
+  }
+
+  if (kind.includes('sendgrid')) {
+    const res = await fetch('https://api.sendgrid.com/v3/mail/send', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${cleanKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        personalizations: [{ to: [{ email: recipient }] }],
+        from: { email: sender.replace(/^.*<([^>]+)>$/, '$1') },
+        subject,
+        content: [
+          { type: 'text/plain', value: text || '' },
+          { type: 'text/html', value: html || text || '' },
+        ],
+      }),
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      throw new Error(`SendGrid failed (${res.status}): ${body.slice(0, 120)}`);
+    }
+    return { sent: true, provider: 'sendgrid-custom' };
+  }
+
+  if (kind.includes('postmark')) {
+    const res = await fetch('https://api.postmarkapp.com/email', {
+      method: 'POST',
+      headers: { 'X-Postmark-Server-Token': cleanKey, 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        From: sender,
+        To: recipient,
+        Subject: subject,
+        HtmlBody: html || text || '',
+        TextBody: text || '',
+      }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.Message || `Postmark failed (${res.status})`);
+    }
+    return { sent: true, provider: 'postmark-custom' };
+  }
+
+  // Custom SMTP: apiKey may be a full smtp:// URL or password when from is user email
+  const transport = cleanKey.startsWith('smtp')
+    ? nodemailer.createTransport(cleanKey)
+    : nodemailer.createTransport({
+        host: process.env.SMTP_HOST || 'smtp.gmail.com',
+        port: Number(process.env.SMTP_PORT || 465),
+        secure: Number(process.env.SMTP_PORT || 465) === 465,
+        auth: { user: sender.replace(/^.*<([^>]+)>$/, '$1'), pass: cleanKey },
+      });
+  await transport.sendMail({ from: sender, to: recipient, subject, html, text });
+  return { sent: true, provider: 'smtp-custom' };
+}
+
 export function buildPortalUrl(project) {
   if (!project?.shareEnabled || !project?.shareToken) return '';
   return `${getFrontendUrl()}/client/${project.shareToken}`;

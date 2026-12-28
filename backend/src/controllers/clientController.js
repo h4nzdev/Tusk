@@ -11,6 +11,7 @@ import { notifyDevClientTasks, notifyNewMessage } from '../utils/mailer.js';
 import { emitToProject, notifyProjectTeam } from '../utils/socket.js';
 import { chat as runAssistantChat, draftTasks as runDraftTasks } from './assistantController.js';
 import { buildClientOverview } from '../services/clientOverviewService.js';
+import { dispatchWorkflowTrigger } from '../services/workflowEngine.js';
 
 function relativeTime(iso) {
   if (!iso) return '';
@@ -185,6 +186,19 @@ export const postSharedMessage = asyncHandler(async (req, res) => {
       text,
     });
   }
+
+  void dispatchWorkflowTrigger({
+    triggerType: 'client_msg',
+    project,
+    payload: {
+      message: {
+        id: message._id.toString(),
+        senderName: message.senderName,
+        senderRole: message.senderRole,
+        text,
+      },
+    },
+  });
 
   res.status(201).json({ message });
 });

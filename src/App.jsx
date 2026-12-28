@@ -25,6 +25,7 @@ import { Automations } from './pages/Automations'
 import { Assistant } from './pages/Assistant'
 import { Sharing } from './pages/Sharing'
 import { Settings } from './pages/Settings'
+import { ToolsPage } from './pages/ToolsPage'
 import { Admin } from './pages/Admin'
 import { ClientView } from './pages/ClientView'
 import { Check, Compass, Lock, Sparkles, X } from 'lucide-react'
@@ -481,6 +482,7 @@ function Workspace() {
     !root ||
     root === 'overview' ||
     root === 'settings' ||
+    root === 'tools' ||
     root === 'upgrade' ||
     root === 'projects' // project page allowed, but some tabs/actions are blocked below
 
@@ -520,6 +522,8 @@ function Workspace() {
     page = <Assistant />
   } else if (root === 'sharing') {
     page = <Sharing />
+  } else if (root === 'tools') {
+    page = <ToolsPage />
   } else if (root === 'settings') {
     page = <Settings />
   } else {

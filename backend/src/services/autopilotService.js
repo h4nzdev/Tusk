@@ -449,60 +449,58 @@ export async function fetchLatestGithubPush({ slug, token = '', branch = '' }) {
 let pollerTimer = null;
 let pollInFlight = false;
 
-// shortcut: single-process interval poller for localhost/no-webhook repos; move to a queue worker if running multiple server replicas
+export async function runAutopilotPollTick() {
+  if (pollInFlight) return;
+  pollInFlight = true;
+  try {
+    const projects = await Project.find({ 'autopilot.enabled': true, repoUrl: { $ne: '' } });
+    for (const project of projects) {
+      const slug = parseRepoSlug(project.repoUrl);
+      if (!slug) continue;
+      try {
+        const owner = await User.findById(project.owner).select('+githubAccessToken');
+        const token = decryptSecret(owner?.githubAccessToken);
+        const { commits, changedFiles, branch } = await fetchLatestGithubPush({
+          slug,
+          token,
+          branch: project.autopilot?.branch || '',
+        });
+        const latestSha = commits[0]?.sha || '';
+        if (!latestSha) continue;
+
+        // Seed baseline SHA on first poll so old history doesn't fire unexpectedly
+        if (!project.autopilot?.lastCommitSha) {
+          project.autopilot.lastCommitSha = latestSha;
+          await project.save();
+          continue;
+        }
+
+        if (latestSha === project.autopilot.lastCommitSha) continue;
+
+        await runAutopilotForProject({
+          project,
+          trigger: 'poll',
+          event: 'push',
+          repo: slug,
+          branch,
+          commits,
+          changedFiles,
+          author: commits[0]?.author || 'developer',
+        });
+      } catch {
+        /* ignore transient GitHub/network errors on background poll */
+      }
+    }
+  } catch {
+    /* ignore DB errors during poll */
+  } finally {
+    pollInFlight = false;
+  }
+}
+
 export function startAutopilotPoller(intervalMs = 60_000) {
   if (pollerTimer) return pollerTimer;
-
-  const tick = async () => {
-    if (pollInFlight) return;
-    pollInFlight = true;
-    try {
-      const projects = await Project.find({ 'autopilot.enabled': true, repoUrl: { $ne: '' } });
-      for (const project of projects) {
-        const slug = parseRepoSlug(project.repoUrl);
-        if (!slug) continue;
-        try {
-          const owner = await User.findById(project.owner).select('+githubAccessToken');
-          const token = decryptSecret(owner?.githubAccessToken);
-          const { commits, changedFiles, branch } = await fetchLatestGithubPush({
-            slug,
-            token,
-            branch: project.autopilot?.branch || '',
-          });
-          const latestSha = commits[0]?.sha || '';
-          if (!latestSha) continue;
-
-          // Seed baseline SHA on first poll so old history doesn't fire unexpectedly
-          if (!project.autopilot?.lastCommitSha) {
-            project.autopilot.lastCommitSha = latestSha;
-            await project.save();
-            continue;
-          }
-
-          if (latestSha === project.autopilot.lastCommitSha) continue;
-
-          await runAutopilotForProject({
-            project,
-            trigger: 'poll',
-            event: 'push',
-            repo: slug,
-            branch,
-            commits,
-            changedFiles,
-            author: commits[0]?.author || 'developer',
-          });
-        } catch {
-          /* ignore transient GitHub/network errors on background poll */
-        }
-      }
-    } catch {
-      /* ignore DB errors during poll */
-    } finally {
-      pollInFlight = false;
-    }
-  };
-
-  pollerTimer = setInterval(tick, intervalMs);
+  pollerTimer = setInterval(runAutopilotPollTick, intervalMs);
   if (typeof pollerTimer.unref === 'function') pollerTimer.unref();
   return pollerTimer;
 }
@@ -852,39 +850,37 @@ export async function runWatchdogsForProject({ project, trigger = 'schedule', no
 let scheduleTimer = null;
 let scheduleInFlight = false;
 
-// shortcut: single-process interval scheduler; move to a dedicated cron/queue worker if scaling to multiple replicas
+export async function runScheduledWatchdogTick() {
+  if (scheduleInFlight) return;
+  scheduleInFlight = true;
+  try {
+    const now = new Date();
+    const weekKey = getIsoWeekKey(now);
+    const dayOfWeek = now.getDay();
+    const projects = await Project.find({ status: { $ne: 'Done' } });
+
+    for (const project of projects) {
+      const cfg = project.autopilot || {};
+      try {
+        const digestDay = Number.isInteger(cfg.weeklyDigestDay) ? cfg.weeklyDigestDay : 5;
+        if (cfg.weeklyDigestEnabled && dayOfWeek === digestDay && cfg.lastDigestWeekKey !== weekKey) {
+          await runWeeklyDigestForProject({ project, trigger: 'schedule', now });
+        }
+        await runWatchdogsForProject({ project, trigger: 'schedule', now });
+      } catch {
+        /* ignore per-project watchdog errors so other projects still run */
+      }
+    }
+  } catch {
+    /* ignore transient DB errors */
+  } finally {
+    scheduleInFlight = false;
+  }
+}
+
 export function startScheduledWatchdog(intervalMs = 15 * 60_000) {
   if (scheduleTimer) return scheduleTimer;
-
-  const tick = async () => {
-    if (scheduleInFlight) return;
-    scheduleInFlight = true;
-    try {
-      const now = new Date();
-      const weekKey = getIsoWeekKey(now);
-      const dayOfWeek = now.getDay();
-      const projects = await Project.find({ status: { $ne: 'Done' } });
-
-      for (const project of projects) {
-        const cfg = project.autopilot || {};
-        try {
-          const digestDay = Number.isInteger(cfg.weeklyDigestDay) ? cfg.weeklyDigestDay : 5;
-          if (cfg.weeklyDigestEnabled && dayOfWeek === digestDay && cfg.lastDigestWeekKey !== weekKey) {
-            await runWeeklyDigestForProject({ project, trigger: 'schedule', now });
-          }
-          await runWatchdogsForProject({ project, trigger: 'schedule', now });
-        } catch {
-          /* ignore per-project watchdog errors so other projects still run */
-        }
-      }
-    } catch {
-      /* ignore transient DB errors */
-    } finally {
-      scheduleInFlight = false;
-    }
-  };
-
-  scheduleTimer = setInterval(tick, intervalMs);
+  scheduleTimer = setInterval(runScheduledWatchdogTick, intervalMs);
   if (typeof scheduleTimer.unref === 'function') scheduleTimer.unref();
   return scheduleTimer;
 }

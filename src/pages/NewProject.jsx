@@ -13,6 +13,7 @@ import { useApp } from '../state/store'
 import { useRouter } from '../lib/router'
 import { assistantService, getAuthToken, githubService } from '../services'
 import { Badge, Button, ConfirmModal, DatePicker, Field, Segmented, Select, Switch } from '../components/ui'
+import { AiIssueCard } from '../components/AiIssueCard'
 
 const CATEGORIES = [
   { value: 'Web app', label: 'Web app' },
@@ -765,7 +766,7 @@ export function NewProject() {
               ) : null}
             </Field>
 
-            {error ? <p className="form__error" role="alert">{error}</p> : null}
+            <AiIssueCard error={error} />
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, paddingTop: 6 }}>
               <Button variant="secondary" type="button" onClick={() => { clearDraft(); navigate('/projects') }} disabled={creating}>

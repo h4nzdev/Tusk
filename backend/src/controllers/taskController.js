@@ -4,6 +4,7 @@ import { Project } from '../models/Project.js';
 import { Task } from '../models/Task.js';
 import { Message } from '../models/Message.js';
 import { emitToProject } from '../utils/socket.js';
+import { dispatchWorkflowTrigger } from '../services/workflowEngine.js';
 
 async function getAccessibleProject(projectId, userId) {
   const project = await Project.findById(projectId);
@@ -116,6 +117,23 @@ export const updateTask = asyncHandler(async (req, res) => {
       projectId: task.project.toString(),
       message: chatMsg,
     });
+
+    const projectDoc = await Project.findById(task.project);
+    if (projectDoc) {
+      void dispatchWorkflowTrigger({
+        triggerType: 'task_changed',
+        project: projectDoc,
+        payload: {
+          prevStatus,
+          task: {
+            id: task._id.toString(),
+            title: task.title,
+            status: task.status,
+            priority: task.priority,
+          },
+        },
+      });
+    }
   }
 
   res.json({ task });

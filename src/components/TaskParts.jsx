@@ -8,6 +8,7 @@ import { assignee, dueState, formatDue, initialsForName, isOverdue, PRIORITY_TON
 import { useApp } from '../state/store'
 import { assistantService, getAuthToken } from '../services'
 import { Avatar, Badge, Button, DatePicker, Field, Modal, Select, Switch } from './ui'
+import { AiIssueCard } from './AiIssueCard'
 
 function emptyForm(projectId, profile, projects, milestoneId = '') {
   const firstProjectId = projectId ?? projects?.[0]?.id ?? ''
@@ -371,7 +372,11 @@ export function TaskDialog({ open, onClose, task, defaultProjectId, defaultMiles
             autoFocus
           />
         </Field>
-        {error ? <p className="form__error" role="alert">{error}</p> : null}
+        <AiIssueCard
+          error={error}
+          onRetry={aiInput.trim() ? () => runAI() : undefined}
+          onBeforeNavigate={onClose}
+        />
         <Field label="Description" htmlFor="task-description" hint="What does done look like?">
           <textarea
             id="task-description"

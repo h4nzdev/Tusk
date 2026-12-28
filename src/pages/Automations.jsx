@@ -33,6 +33,7 @@ import {
 } from 'lucide-react'
 import { useApp } from '../state/store'
 import { useRouter } from '../lib/router'
+import { getAuthToken, workflowService } from '../services'
 import { Badge, Button, DemoTag, Field, Segmented, Select, Switch } from '../components/ui'
 
 const NODE_W = 228
@@ -312,7 +313,7 @@ function MiniWorkflowPreview({ nodes, edges }) {
 }
 
 /* ---------- Full-Screen Visual Workflow Studio (Portal over Tusk shell) ---------- */
-function WorkflowStudioModal({ workflow, projects, session, mailStatus, onSave, onClose, toast }) {
+function WorkflowStudioModal({ workflow, projects, session, mailStatus, isLiveBackend, onSave, onRunLive, onClose, toast }) {
   const [name, setName] = useState(workflow.name)
   const [enabled, setEnabled] = useState(workflow.enabled)
   const [projectId, setProjectId] = useState(workflow.projectId || 'all')
@@ -651,9 +652,34 @@ function WorkflowStudioModal({ workflow, projects, session, mailStatus, onSave, 
     setZoom(0.94)
   }
 
-  const runPreviewSimulation = () => {
+  const runPreviewSimulation = async () => {
     if (!nodes.length) {
       toast('Add a node first', 'neutral', 'Drag a trigger and an action onto the canvas.')
+      return
+    }
+    if (isLiveBackend && onRunLive) {
+      setSimState({ running: true, activeIds: nodes.map((n) => n.id), doneIds: [] })
+      try {
+        const draft = {
+          ...workflow,
+          name: name.trim() || 'Untitled workflow',
+          enabled,
+          projectId,
+          nodes,
+          edges,
+        }
+        const run = await onRunLive(draft)
+        const doneIds = (run?.steps || []).filter((s) => s.status === 'completed').map((s) => s.nodeId)
+        setSimState({ running: false, activeIds: [], doneIds })
+        if (run?.status === 'failed') {
+          toast('Workflow run failed', 'error', run.error || run.summary)
+        } else {
+          toast('Workflow executed', 'success', run?.summary || `Executed ${doneIds.length} steps.`)
+        }
+      } catch (err) {
+        setSimState({ running: false, activeIds: [], doneIds: [] })
+        toast('Workflow run failed', 'error', err.message)
+      }
       return
     }
     clearSimTimers()
@@ -695,8 +721,8 @@ function WorkflowStudioModal({ workflow, projects, session, mailStatus, onSave, 
     })
   }
 
-  const handleSaveAndExit = () => {
-    onSave({
+  const handleSaveAndExit = async () => {
+    await onSave({
       ...workflow,
       name: name.trim() || 'Untitled workflow',
       enabled,
@@ -762,7 +788,7 @@ function WorkflowStudioModal({ workflow, projects, session, mailStatus, onSave, 
             onChange={(e) => setName(e.target.value)}
             aria-label="Workflow name"
           />
-          <DemoTag>UI Preview</DemoTag>
+          {isLiveBackend ? <Badge tone="blue">Live engine</Badge> : <DemoTag>UI Preview</DemoTag>}
           <Badge tone={enabled ? 'green' : 'gray'} dot>
             {enabled ? 'Active' : 'Paused'}
           </Badge>
@@ -783,7 +809,7 @@ function WorkflowStudioModal({ workflow, projects, session, mailStatus, onSave, 
             onClick={runPreviewSimulation}
             disabled={simState.running}
           >
-            {simState.running ? 'Running…' : 'Test flow'}
+            {simState.running ? 'Running…' : isLiveBackend ? 'Run now' : 'Test flow'}
           </Button>
           <Button variant="primary" size="sm" icon={Check} onClick={handleSaveAndExit}>
             Save &amp; close
@@ -1219,7 +1245,11 @@ function WorkflowStudioModal({ workflow, projects, session, mailStatus, onSave, 
                               style={{ flex: 1, minWidth: 0 }}
                               value={selectedNode.apiKey || ''}
                               onChange={(e) => updateSelectedNode({ apiKey: e.target.value })}
-                              placeholder={selectedDef.apiSpec.keyPlaceholder || 'Enter API key…'}
+                              placeholder={
+                                selectedNode.hasApiKey
+                                  ? 'Saved securely (enter new key to replace)'
+                                  : selectedDef.apiSpec.keyPlaceholder || 'Enter API key…'
+                              }
                               autoComplete="off"
                             />
                             <button
@@ -1306,13 +1336,39 @@ function WorkflowStudioModal({ workflow, projects, session, mailStatus, onSave, 
   )
 }
 
-/* ---------- Main Automations Preview Dashboard (Normal Tusk Page) ---------- */
+/* ---------- Main Automations Dashboard (Live Backend + Offline Preview) ---------- */
 export function Automations() {
   const { projects, session, mailStatus, toast } = useApp()
   const { navigate } = useRouter()
-  const [workflows, setWorkflows] = useState(INITIAL_WORKFLOWS)
+  const isLiveBackend = Boolean(getAuthToken())
+  const [workflows, setWorkflows] = useState(() => (isLiveBackend ? [] : INITIAL_WORKFLOWS))
+  const [loading, setLoading] = useState(isLiveBackend)
   const [editingId, setEditingId] = useState(null)
   const [scopeFilter, setScopeFilter] = useState('all')
+
+  useEffect(() => {
+    if (!isLiveBackend) {
+      setWorkflows(INITIAL_WORKFLOWS)
+      setLoading(false)
+      return
+    }
+    let cancelled = false
+    setLoading(true)
+    workflowService
+      .list()
+      .then((res) => {
+        if (!cancelled) setWorkflows(Array.isArray(res?.workflows) ? res.workflows : [])
+      })
+      .catch((err) => {
+        if (!cancelled) toast('Could not load workflows', 'error', err.message)
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [isLiveBackend, toast])
 
   const projectOptions = useMemo(
     () => [{ value: 'all', label: 'All projects' }, ...projects.map((p) => ({ value: p.id, label: p.name }))],
@@ -1334,47 +1390,139 @@ export function Automations() {
 
   const editingWorkflow = editingId ? workflows.find((w) => w.id === editingId) || null : null
 
-  const createWorkflow = () => {
-    const fresh = {
-      id: `wf-${Date.now()}`,
-      name: 'New workflow',
-      description: 'Custom visual automation workflow.',
-      projectId: scopeFilter,
-      enabled: false,
-      nodes: [
-        { id: `n-${Date.now()}-1`, type: 'github_push', label: 'GitHub Push', sub: 'Branch: main', x: 96, y: 160, config: 'main' },
-      ],
-      edges: [],
+  const createWorkflow = async (template = null) => {
+    const payload = template
+      ? {
+          name: template.name,
+          description: template.description,
+          projectId: scopeFilter,
+          enabled: false,
+          nodes: template.nodes.map((n) => ({ ...n })),
+          edges: template.edges.map((e) => ({ ...e })),
+        }
+      : {
+          name: 'New workflow',
+          description: 'Custom visual automation workflow.',
+          projectId: scopeFilter,
+          enabled: false,
+          nodes: [
+            { id: `n-${Date.now()}-1`, type: 'github_push', label: 'GitHub Push', sub: 'Branch: main', x: 96, y: 160, config: 'main' },
+          ],
+          edges: [],
+        }
+
+    if (!isLiveBackend) {
+      const fresh = { ...payload, id: `wf-${Date.now()}` }
+      setWorkflows((cur) => [fresh, ...cur])
+      setEditingId(fresh.id)
+      return
     }
-    setWorkflows((cur) => [fresh, ...cur])
-    setEditingId(fresh.id)
+
+    try {
+      const res = await workflowService.create(payload)
+      if (res?.workflow) {
+        setWorkflows((cur) => [res.workflow, ...cur])
+        setEditingId(res.workflow.id)
+      }
+    } catch (err) {
+      toast('Could not create workflow', 'error', err.message)
+    }
   }
 
-  const saveWorkflow = (updated) => {
-    setWorkflows((cur) => cur.map((w) => (w.id === updated.id ? updated : w)))
-    toast('Workflow updated (UI preview)', 'success', updated.name)
+  const saveWorkflow = async (updated) => {
+    if (!isLiveBackend) {
+      setWorkflows((cur) => cur.map((w) => (w.id === updated.id ? updated : w)))
+      toast('Workflow updated (UI preview)', 'success', updated.name)
+      return updated
+    }
+    try {
+      const res = await workflowService.update(updated.id, {
+        name: updated.name,
+        description: updated.description,
+        enabled: updated.enabled,
+        projectId: updated.projectId,
+        nodes: updated.nodes,
+        edges: updated.edges,
+      })
+      if (res?.workflow) {
+        setWorkflows((cur) => cur.map((w) => (w.id === res.workflow.id ? res.workflow : w)))
+        toast('Workflow saved', 'success', res.workflow.name)
+        return res.workflow
+      }
+    } catch (err) {
+      toast('Could not save workflow', 'error', err.message)
+    }
+    return updated
   }
 
-  const toggleWorkflow = (id) => {
-    setWorkflows((cur) => cur.map((w) => (w.id === id ? { ...w, enabled: !w.enabled } : w)))
+  const runWorkflowLive = async (draft) => {
+    const saved = await saveWorkflow(draft)
+    const res = await workflowService.run(saved.id, {
+      projectId: saved.projectId,
+      skipDelays: true,
+    })
+    if (res?.workflow) {
+      setWorkflows((cur) => cur.map((w) => (w.id === res.workflow.id ? res.workflow : w)))
+    }
+    return res?.run
   }
 
-  const duplicateWorkflow = (wf) => {
-    const copy = {
-      ...wf,
-      id: `wf-${Date.now()}`,
+  const toggleWorkflow = async (id) => {
+    const target = workflows.find((w) => w.id === id)
+    if (!target) return
+    const nextEnabled = !target.enabled
+    setWorkflows((cur) => cur.map((w) => (w.id === id ? { ...w, enabled: nextEnabled } : w)))
+    if (!isLiveBackend) return
+    try {
+      const res = await workflowService.update(id, { enabled: nextEnabled })
+      if (res?.workflow) {
+        setWorkflows((cur) => cur.map((w) => (w.id === id ? res.workflow : w)))
+      }
+    } catch (err) {
+      setWorkflows((cur) => cur.map((w) => (w.id === id ? { ...w, enabled: target.enabled } : w)))
+      toast('Could not update workflow', 'error', err.message)
+    }
+  }
+
+  const duplicateWorkflow = async (wf) => {
+    const payload = {
       name: `${wf.name} (copy)`,
+      description: wf.description,
+      projectId: wf.projectId,
       enabled: false,
       nodes: wf.nodes.map((n) => ({ ...n })),
       edges: wf.edges.map((e) => ({ ...e })),
     }
-    setWorkflows((cur) => [copy, ...cur])
-    toast('Workflow duplicated', 'success', copy.name)
+    if (!isLiveBackend) {
+      const copy = { ...payload, id: `wf-${Date.now()}` }
+      setWorkflows((cur) => [copy, ...cur])
+      toast('Workflow duplicated', 'success', copy.name)
+      return
+    }
+    try {
+      const res = await workflowService.create(payload)
+      if (res?.workflow) {
+        setWorkflows((cur) => [res.workflow, ...cur])
+        toast('Workflow duplicated', 'success', res.workflow.name)
+      }
+    } catch (err) {
+      toast('Could not duplicate workflow', 'error', err.message)
+    }
   }
 
-  const deleteWorkflow = (wf) => {
-    setWorkflows((cur) => cur.filter((w) => w.id !== wf.id))
-    toast('Workflow removed', 'neutral', wf.name)
+  const deleteWorkflow = async (wf) => {
+    if (!isLiveBackend) {
+      setWorkflows((cur) => cur.filter((w) => w.id !== wf.id))
+      toast('Workflow removed', 'neutral', wf.name)
+      return
+    }
+    try {
+      await workflowService.remove(wf.id)
+      setWorkflows((cur) => cur.filter((w) => w.id !== wf.id))
+      toast('Workflow deleted', 'neutral', wf.name)
+    } catch (err) {
+      toast('Could not delete workflow', 'error', err.message)
+    }
   }
 
   const activeCount = workflows.filter((w) => w.enabled).length
@@ -1392,14 +1540,14 @@ export function Automations() {
           </p>
         </div>
         <div className="page-head__actions">
-          <DemoTag>UI Preview</DemoTag>
+          {isLiveBackend ? <Badge tone="green" dot>Live engine</Badge> : <DemoTag>UI Preview</DemoTag>}
           <Select
             aria-label="Filter by project"
             value={scopeFilter}
             onChange={setScopeFilter}
             options={projectOptions}
           />
-          <Button variant="primary" icon={Plus} onClick={createWorkflow}>
+          <Button variant="primary" icon={Plus} onClick={() => createWorkflow()}>
             New automation
           </Button>
         </div>
@@ -1459,6 +1607,26 @@ export function Automations() {
         </section>
       ) : null}
 
+      {isLiveBackend && !loading && workflows.length === 0 ? (
+        <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div className="section-bar" style={{ margin: 0 }}>
+            <div>
+              <h2 className="card__title" style={{ margin: 0 }}>Start from a workflow template</h2>
+              <p className="card__desc" style={{ margin: '2px 0 0' }}>
+                Pick a starter workflow to save to your workspace and customize in the studio.
+              </p>
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {INITIAL_WORKFLOWS.map((tpl) => (
+              <Button key={tpl.id} variant="secondary" size="sm" icon={Plus} onClick={() => createWorkflow(tpl)}>
+                {tpl.name}
+              </Button>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
       <div className="wf-cards-grid">
         {visibleWorkflows.map((wf) => (
           <article className={`card card--flush wf-card ${wf.enabled ? '' : 'is-paused'}`} key={wf.id}>
@@ -1496,6 +1664,7 @@ export function Automations() {
                 </Badge>
                 <span className="muted" style={{ fontSize: 12 }}>
                   {wf.nodes.length} nodes · {wf.edges.length} wires
+                  {wf.runCount ? ` · ${wf.runCount} run${wf.runCount === 1 ? '' : 's'}` : ''}
                 </span>
               </div>
 
@@ -1514,7 +1683,7 @@ export function Automations() {
           </article>
         ))}
 
-        <button type="button" className="wf-card-add" onClick={createWorkflow}>
+        <button type="button" className="wf-card-add" onClick={() => createWorkflow()}>
           <span className="wf-card-add__icon"><Plus size={20} aria-hidden="true" /></span>
           <span className="wf-card-add__title">Create new automation</span>
           <span className="wf-card-add__desc">Launch the full-screen drag-and-drop canvas</span>
@@ -1528,7 +1697,9 @@ export function Automations() {
           projects={projects}
           session={session}
           mailStatus={mailStatus}
+          isLiveBackend={isLiveBackend}
           onSave={saveWorkflow}
+          onRunLive={runWorkflowLive}
           onClose={() => setEditingId(null)}
           toast={toast}
         />

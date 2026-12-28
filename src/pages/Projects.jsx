@@ -14,6 +14,7 @@ import {
   Users,
 } from 'lucide-react'
 import { GithubIcon } from '../components/GithubIcon.jsx'
+import { AiIssueCard } from '../components/AiIssueCard'
 import { useApp } from '../state/store'
 import { useRouter } from '../lib/router'
 import { assistantService, getAuthToken, githubService } from '../services'
@@ -777,7 +778,7 @@ export function Projects() {
               </div>
             ) : null}
           </Field>
-          {error ? <p className="form__error" role="alert">{error}</p> : null}
+          <AiIssueCard error={error} onBeforeNavigate={() => setModalOpen(false)} />
         </form>
       </Modal>
 
